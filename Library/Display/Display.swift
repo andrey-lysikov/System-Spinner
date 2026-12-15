@@ -417,7 +417,7 @@ final class DisplayManager {
     }
 
     var hasExternalAudioOutput: Bool {
-        getOtherDisplays().contains { $0.hasVolumeControl() }
+        getOtherDisplays().contains { $0.hasVolumeControl() && $0.currentVolume != nil }
     }
 
     private var handlesVolumeKeys: Bool {
@@ -426,6 +426,7 @@ final class DisplayManager {
 
     public func toggleMute() {
         guard handlesVolumeKeys else { return }
+        if getOtherDisplays().contains(where: { $0.hasVolumeControl() }), !hasExternalAudioOutput { return }
 
         let deviceID = AudioOutput.defaultDeviceID
         let shouldMute = !AudioOutput.isMuted(deviceID)
@@ -438,8 +439,9 @@ final class DisplayManager {
 
         for display in displays {
             if let otherDisplay = display as? OtherDisplay {
+                guard let currentVolume = otherDisplay.currentVolume else { continue }
                 otherDisplay.setMuted(shouldMute)
-                osd.show(.volume(otherDisplay.currentVolume ?? 0, isMuted: shouldMute, scale: preferences.adjustmentScale()))
+                osd.show(.volume(currentVolume, isMuted: shouldMute, scale: preferences.adjustmentScale()))
             } else if let currentVolume = display.getCurrentVolume(), currentVolume > 0 {
                 osd.show(value: 0, kind: .volume, scale: preferences.adjustmentScale())
                 display.setVolume(valueVolume: 0)

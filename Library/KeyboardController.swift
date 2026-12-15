@@ -5,97 +5,86 @@ import AppKit
 import Carbon.HIToolbox
 import IOKit.hidsystem
 
+fileprivate enum MappingGroup: Hashable {
+    case displayBrightness
+    case keyboardBacklight
+    case keyboardBacklightCustom
+    case volume
+}
+
+enum KeyboardMediaKey: CaseIterable {
+    struct HotKey {
+        let keyCode: UInt32
+        let identifier: UInt32
+        let fineIdentifier: UInt32?
+    }
+
+    case brightnessDown
+    case brightnessUp
+    case keyboardBacklightDown
+    case keyboardBacklightUp
+    case mute
+    case volumeDown
+    case volumeUp
+
+    fileprivate var group: MappingGroup {
+        switch self {
+        case .brightnessDown, .brightnessUp: .displayBrightness
+        case .keyboardBacklightDown, .keyboardBacklightUp: .keyboardBacklight
+        case .volumeDown, .volumeUp, .mute: .volume
+        }
+    }
+
+    var sourceUsages: [UInt64] {
+        switch self {
+        case .brightnessDown: [hid(0x0C, 0x70), hid(0xFF01, 0x21), hid(0xFF, 0x05)]
+        case .brightnessUp: [hid(0x0C, 0x6F), hid(0xFF01, 0x20), hid(0xFF, 0x04)]
+        case .keyboardBacklightDown: [hid(0x0C, 0x7A), hid(0x0C, 0xCF)]
+        case .keyboardBacklightUp: [hid(0x0C, 0x79), hid(0x01, 0x9B)]
+        case .mute: [hid(0x0C, 0xE2)]
+        case .volumeDown: [hid(0x0C, 0xEA)]
+        case .volumeUp: [hid(0x0C, 0xE9)]
+        }
+    }
+
+    var targetUsage: UInt64 {
+        switch self {
+        case .brightnessDown: hid(0x07, 0x69)
+        case .brightnessUp: hid(0x07, 0x6A)
+        case .keyboardBacklightDown: hid(0x07, 0x6E)
+        case .keyboardBacklightUp: hid(0x07, 0x6F)
+        case .mute: hid(0x07, 0x6B)
+        case .volumeDown: hid(0x07, 0x6C)
+        case .volumeUp: hid(0x07, 0x6D)
+        }
+    }
+
+    var hotKeys: [HotKey] {
+        switch self {
+        case .brightnessDown:
+            [HotKey(keyCode: UInt32(kVK_F14), identifier: 1, fineIdentifier: 3)]
+        case .brightnessUp:
+            [HotKey(keyCode: UInt32(kVK_F15), identifier: 2, fineIdentifier: 4)]
+        case .keyboardBacklightDown:
+            [HotKey(keyCode: UInt32(kVK_F19), identifier: 5, fineIdentifier: 7)]
+        case .keyboardBacklightUp:
+            [HotKey(keyCode: UInt32(kVK_F20), identifier: 6, fineIdentifier: 8)]
+        case .volumeDown:
+            [HotKey(keyCode: UInt32(kVK_F17), identifier: 9, fineIdentifier: 11)]
+        case .volumeUp:
+            [HotKey(keyCode: UInt32(kVK_F18), identifier: 10, fineIdentifier: 12)]
+        case .mute:
+            [HotKey(keyCode: UInt32(kVK_F16), identifier: 13, fineIdentifier: nil)]
+        }
+    }
+}
+
 @MainActor
 final class KeyboardController {
     static let shared = KeyboardController()
 
-    private enum MappingGroup: Hashable {
-        case displayBrightness
-        case keyboardBacklight
-        case keyboardBacklightCustom
-        case volume
-    }
-
-    private enum MediaAction: CaseIterable {
-        case brightnessDown
-        case brightnessUp
-        case keyboardBacklightDown
-        case keyboardBacklightUp
-        case mute
-        case volumeDown
-        case volumeUp
-
-        var group: MappingGroup {
-            switch self {
-            case .brightnessDown, .brightnessUp: .displayBrightness
-            case .keyboardBacklightDown, .keyboardBacklightUp: .keyboardBacklight
-            case .volumeDown, .volumeUp, .mute: .volume
-            }
-        }
-
-        var sources: [UInt64] {
-            switch self {
-            case .brightnessDown: [hid(0x0C, 0x70), hid(0xFF01, 0x21), hid(0xFF, 0x05)]
-            case .brightnessUp: [hid(0x0C, 0x6F), hid(0xFF01, 0x20), hid(0xFF, 0x04)]
-            case .keyboardBacklightDown: [hid(0x0C, 0x7A), hid(0x0C, 0xCF)]
-            case .keyboardBacklightUp: [hid(0x0C, 0x79), hid(0x01, 0x9B)]
-            case .mute: [hid(0x0C, 0xE2)]
-            case .volumeDown: [hid(0x0C, 0xEA)]
-            case .volumeUp: [hid(0x0C, 0xE9)]
-            }
-        }
-
-        var targetUsage: UInt64 {
-            switch self {
-            case .brightnessDown: hid(0x07, 0x69)
-            case .brightnessUp: hid(0x07, 0x6A)
-            case .keyboardBacklightDown: hid(0x07, 0x6E)
-            case .keyboardBacklightUp: hid(0x07, 0x6F)
-            case .mute: hid(0x07, 0x6B)
-            case .volumeDown: hid(0x07, 0x6C)
-            case .volumeUp: hid(0x07, 0x6D)
-            }
-        }
-
-        var keyCode: UInt32 {
-            switch self {
-            case .brightnessDown: UInt32(kVK_F14)
-            case .brightnessUp: UInt32(kVK_F15)
-            case .keyboardBacklightDown: UInt32(kVK_F19)
-            case .keyboardBacklightUp: UInt32(kVK_F20)
-            case .mute: UInt32(kVK_F16)
-            case .volumeDown: UInt32(kVK_F17)
-            case .volumeUp: UInt32(kVK_F18)
-            }
-        }
-
-        var identifier: UInt32 {
-            switch self {
-            case .brightnessDown: 1
-            case .brightnessUp: 2
-            case .keyboardBacklightDown: 5
-            case .keyboardBacklightUp: 6
-            case .volumeDown: 9
-            case .volumeUp: 10
-            case .mute: 13
-            }
-        }
-
-        var fineIdentifier: UInt32? {
-            switch self {
-            case .brightnessDown: 3
-            case .brightnessUp: 4
-            case .keyboardBacklightDown: 7
-            case .keyboardBacklightUp: 8
-            case .volumeDown: 11
-            case .volumeUp: 12
-            case .mute: nil
-            }
-        }
-    }
-
     private struct HotKeyBinding {
-        let action: MediaAction
+        let action: KeyboardMediaKey
         let fine: Bool
     }
 
@@ -172,7 +161,7 @@ final class KeyboardController {
         groups = requested
         guard !requested.isEmpty else { return }
 
-        let actions = MediaAction.allCases.filter { action in
+        let actions = KeyboardMediaKey.allCases.filter { action in
             if action.group == .keyboardBacklight {
                 return requested.contains(.keyboardBacklight) || requested.contains(.keyboardBacklightCustom)
             }
@@ -223,7 +212,7 @@ final class KeyboardController {
         }
     }
 
-    private func installMappings(for actions: [MediaAction]) throws {
+    private func installMappings(for actions: [KeyboardMediaKey]) throws {
         let system = IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)
         guard let serviceList = IOHIDEventSystemClientCopyServices(system) else { return }
 
@@ -259,7 +248,7 @@ final class KeyboardController {
         }
     }
 
-    private func mappingEntries(for actions: [MediaAction]) -> [MappingEntry] {
+    private func mappingEntries(for actions: [KeyboardMediaKey]) -> [MappingEntry] {
         let sourceKey = kIOHIDKeyboardModifierMappingSrcKey as String
         let destinationKey = kIOHIDKeyboardModifierMappingDstKey as String
         return actions.flatMap { action in
@@ -274,7 +263,7 @@ final class KeyboardController {
                 }
             }
 
-            return action.sources.map { source in
+            return action.sourceUsages.map { source in
                 [sourceKey: NSNumber(value: source), destinationKey: NSNumber(value: targetUsage)]
             }
         }
@@ -302,10 +291,10 @@ final class KeyboardController {
     }
 
     private static var managedSources: Set<UInt64> {
-        Set(MediaAction.allCases.flatMap(\.sources))
+        Set(KeyboardMediaKey.allCases.flatMap(\.sourceUsages))
     }
 
-    private func installHotKeys(_ actions: [MediaAction]) -> Bool {
+    private func installHotKeys(_ actions: [KeyboardMediaKey]) -> Bool {
         var types = [
             EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)),
             EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased)),
@@ -328,18 +317,20 @@ final class KeyboardController {
         guard status == noErr else { return false }
 
         for action in actions {
-            guard registerHotKey(action, identifier: action.identifier, modifiers: 0, fine: false) else { return false }
-            if let fineIdentifier = action.fineIdentifier {
-                guard registerHotKey(action, identifier: fineIdentifier, modifiers: UInt32(optionKey), fine: true) else { return false }
+            for hotKey in action.hotKeys {
+                guard registerHotKey(action, keyCode: hotKey.keyCode, identifier: hotKey.identifier, modifiers: 0, fine: false) else { return false }
+                if let fineIdentifier = hotKey.fineIdentifier {
+                    guard registerHotKey(action, keyCode: hotKey.keyCode, identifier: fineIdentifier, modifiers: UInt32(optionKey), fine: true) else { return false }
+                }
             }
         }
         return true
     }
 
-    private func registerHotKey(_ action: MediaAction, identifier: UInt32, modifiers: UInt32, fine: Bool) -> Bool {
+    private func registerHotKey(_ action: KeyboardMediaKey, keyCode: UInt32, identifier: UInt32, modifiers: UInt32, fine: Bool) -> Bool {
         let hotKeyID = EventHotKeyID(signature: 0x5353_4E52, id: identifier)
         var hotKey: EventHotKeyRef?
-        let status = RegisterEventHotKey(action.keyCode, modifiers, hotKeyID, GetApplicationEventTarget(), 0, &hotKey)
+        let status = RegisterEventHotKey(keyCode, modifiers, hotKeyID, GetApplicationEventTarget(), 0, &hotKey)
         guard status == noErr, let hotKey else { return false }
 
         hotKeys.append(hotKey)

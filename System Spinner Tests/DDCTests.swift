@@ -52,4 +52,15 @@ struct DDCTests {
         #expect(DDC.parseReply([0x6E, 0x88, 0x02], command: 0x62) == .invalid)
         #expect(DDC.parseReply(Array(reply().dropFirst()), command: 0x62) == .invalid)
     }
+
+    @Test("Get VCP request contains the length, opcode, and VCP code")
+    func readRequest() {
+        #expect(DDC.packet(for: [0x10]) == [0x82, 0x01, 0x10, 0xFD])
+        #expect(DDC.packet(for: [0x62]) == [0x82, 0x01, 0x62, 0x8F])
+    }
+
+    @Test("Set VCP request keeps its existing big-endian format")
+    func writeRequest() {
+        #expect(DDC.packet(for: [0x10, 0x00, 0x64]) == [0x84, 0x03, 0x10, 0x00, 0x64, 0xCC])
+    }
 }

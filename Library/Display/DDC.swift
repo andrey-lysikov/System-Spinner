@@ -79,7 +79,7 @@ class DDC: NSObject {
         guard service != nil else { return nil }
 
         for attempt in 1 ... Self.numOfReadAttempts {
-            var send: [UInt8] = [0x01, command]
+            var send: [UInt8] = [command]
             guard Self.performDDCCommunication(service: service, send: &send) else { continue }
 
             usleep(Self.readWaitTime)
@@ -129,14 +129,19 @@ class DDC: NSObject {
         }
     }
 
+    static func packet(for send: [UInt8]) -> [UInt8] {
+        var packet: [UInt8] = [UInt8(0x80 | (send.count + 1)), UInt8(send.count)] + send + [0]
+        packet[packet.count - 1] = self.checksum(chk: send.count == 1 ? ARM64_DDC_7BIT_ADDRESS << 1 : ARM64_DDC_7BIT_ADDRESS << 1 ^ ARM64_DDC_DATA_ADDRESS, data: &packet, start: 0, end: packet.count - 2)
+        return packet
+    }
+
     static func performDDCCommunication(service: IOAVService?, send: inout [UInt8]) -> Bool {
         let dataAddress = ARM64_DDC_DATA_ADDRESS
         var success = false
         guard service != nil else {
             return success
         }
-        var packet: [UInt8] = [UInt8(0x80 | (send.count + 1)), UInt8(send.count)] + send + [0]
-        packet[packet.count - 1] = self.checksum(chk: send.count == 1 ? ARM64_DDC_7BIT_ADDRESS << 1 : ARM64_DDC_7BIT_ADDRESS << 1 ^ dataAddress, data: &packet, start: 0, end: packet.count - 2)
+        var packet = self.packet(for: send)
         for _ in 1 ... Self.numOfRetryAttempts + 1 {
             for _ in 1 ... Self.numOfWriteCycles {
                 usleep(Self.writeSleepTime)
