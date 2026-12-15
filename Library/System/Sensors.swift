@@ -235,6 +235,8 @@ final class SensorService {
     private var history: [Reading] = []
     private let systemPowerKeys: [String]
     private let adapterPowerKeys: [String]
+    private static let processorPrefixes = ["Tp", "Te"]
+    private static let plausibleTemperature: ClosedRange<Double> = 5 ... 120
     let isAvailable: Bool
     let hasTemperature: Bool
     let hasFans: Bool
@@ -300,12 +302,13 @@ final class SensorService {
         return snapshot
     }
 
-    private static let processorPrefix = "Tp"
-    private static let plausibleTemperature: ClosedRange<Double> = 5 ... 120
+    nonisolated static func isProcessorSensorKey(_ key: String) -> Bool {
+        processorPrefixes.contains { key.hasPrefix($0) }
+    }
 
     private static func processorSensors(of smc: SMCService) -> [String] {
         smc.allKeys()
-            .filter { $0.hasPrefix(processorPrefix) }
+            .filter { isProcessorSensorKey($0) }
             .filter { key in
                 guard let value = smc.optionalValue(forKey: key) else { return false }
                 return plausibleTemperature.contains(value)

@@ -1,7 +1,6 @@
 //  Copyright © AndreyLysikov
 //  SPDX-License-Identifier: Apache-2.0
 
-@preconcurrency import ApplicationServices
 import Cocoa
 @preconcurrency import UserNotifications
 
@@ -18,7 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        MediaKeyMonitor.shared.stop()
+        KeyboardController.shared.stop()
         statusItemController.stop()
     }
 
@@ -41,8 +40,6 @@ extension AppDelegate: @preconcurrency UNUserNotificationCenterDelegate {
                                 didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         switch NotificationAction(rawValue: response.actionIdentifier) {
-        case .allowPrivileges:
-            AccessibilityPermission.request()
         case .download:
             NSWorkspace.shared.open(UpdateChecker.latestReleaseURL)
         case nil:
@@ -58,38 +55,11 @@ extension AppDelegate: @preconcurrency UNUserNotificationCenterDelegate {
     }
 }
 
-enum AccessibilityPermission {
-    static var isTrusted: Bool {
-        let options: NSDictionary = [kAXTrustedCheckOptionPrompt.takeRetainedValue() as NSString: false]
-        return AXIsProcessTrustedWithOptions(options)
-    }
-
-    @discardableResult
-    static func check() -> Bool {
-        guard isTrusted else {
-            NotificationService.shared.send(
-                title: localizedString("System Spinner need special privileges"),
-                body: localizedString("For complite work you need to allow System Spinner to use special privileges for keydoard mapping."),
-                action: .allowPrivileges
-            )
-            return false
-        }
-        return true
-    }
-
-    static func request() {
-        let options: NSDictionary = [kAXTrustedCheckOptionPrompt.takeRetainedValue() as NSString: true]
-        AXIsProcessTrustedWithOptions(options)
-    }
-}
-
 enum NotificationAction: String {
-    case allowPrivileges = "action.allow"
     case download = "action.download"
 
     var title: String {
         switch self {
-        case .allowPrivileges: return localizedString("Allow")
         case .download: return localizedString("Download")
         }
     }

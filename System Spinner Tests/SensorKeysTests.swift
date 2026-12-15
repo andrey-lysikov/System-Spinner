@@ -34,6 +34,15 @@ struct SensorKeysTests {
     // The sensors are found by asking the chip, so what they are cannot be
     // asserted ahead of time — only that what came back is a temperature. A
     // machine with no SMC has nothing to say and is left alone.
+    @Test("M3, M4 and M6 efficiency-core keys are accepted")
+    func processorPrefixes() {
+        #expect(SensorService.isProcessorSensorKey("Tp0m"))
+        #expect(SensorService.isProcessorSensorKey("Te07"))
+        #expect(SensorService.isProcessorSensorKey("Te0i"))
+        #expect(!SensorService.isProcessorSensorKey("Tg0a"))
+        #expect(!SensorService.isProcessorSensorKey("Tm0p"))
+    }
+
     @Test("Discovered sensors read as temperatures")
     @MainActor
     func discoveryReturnsTemperatures() {

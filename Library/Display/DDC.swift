@@ -23,6 +23,20 @@ class DDC: NSObject {
         var serviceLocation: Int = 0
     }
 
+    struct ReadResult: Equatable {
+        let current: UInt16
+        let maximum: UInt16
+    }
+
+    enum ReplyStatus: Equatable {
+        case value(ReadResult)
+        case unsupported
+        case invalid
+    }
+
+    private static let readWaitTime: UInt32 = 50000
+    private static let numOfReadAttempts = 4
+
     static func getServiceMatches(displayIDs: [CGDirectDisplayID]) -> [ServiceMatch] {
         let ioregServicesForMatching = self.getIoregServicesForMatching()
         var matchedDisplayServices: [ServiceMatch] = []
@@ -59,6 +73,60 @@ class DDC: NSObject {
     static func write(service: IOAVService?, command: UInt8, value: UInt16) -> Bool {
         var send: [UInt8] = [command, UInt8(value >> 8), UInt8(value & 255)]
         return Self.performDDCCommunication(service: service, send: &send)
+    }
+
+    static func read(service: IOAVService?, command: UInt8) -> ReadResult? {
+        guard service != nil else { return nil }
+
+        for attempt in 1 ... Self.numOfReadAttempts {
+            var send: [UInt8] = [0x01, command]
+            guard Self.performDDCCommunication(service: service, send: &send) else { continue }
+
+            usleep(Self.readWaitTime)
+            var reply = [UInt8](repeating: 0, count: 12)
+            let status = IOAVServiceReadI2C(service, UInt32(ARM64_DDC_7BIT_ADDRESS), UInt32(ARM64_DDC_DATA_ADDRESS), &reply, UInt32(reply.count))
+            guard status == 0 else { continue }
+
+            switch Self.parseReply(reply, command: command) {
+            case .value(let result):
+                return result
+            case .unsupported:
+                return nil
+            case .invalid:
+                break
+            }
+
+            if attempt < Self.numOfReadAttempts {
+                usleep(Self.readWaitTime)
+            }
+        }
+        return nil
+    }
+
+    static func parseReply(_ data: [UInt8], command: UInt8) -> ReplyStatus {
+        guard data.count >= 11,
+              data[0] == 0x6E,
+              data[1] == 0x88 || data[1] == ARM64_DDC_DATA_ADDRESS,
+              data[2] == 0x02,
+              data[4] == command
+        else { return .invalid }
+
+        var checksum = UInt8(0x50 ^ 0x6E ^ 0x88)
+        for index in 2 ..< 10 {
+            checksum ^= data[index]
+        }
+        guard checksum == data[10] else { return .invalid }
+
+        switch data[3] {
+        case 0:
+            let maximum = UInt16(data[6]) << 8 | UInt16(data[7])
+            let current = UInt16(data[8]) << 8 | UInt16(data[9])
+            return .value(ReadResult(current: current, maximum: maximum))
+        case 1:
+            return .unsupported
+        default:
+            return .invalid
+        }
     }
 
     static func performDDCCommunication(service: IOAVService?, send: inout [UInt8]) -> Bool {

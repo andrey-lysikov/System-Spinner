@@ -79,20 +79,13 @@ jobs:
           built=$(ls -t *.dmg | head -1)
           mv "$built" "../$ASSET"
 
-      - name: Package the diagnostic tools
-        run: |
-          swiftc -O -o Scripts/system-probe Scripts/system-probe.swift
-
-          cd Scripts
-          zip -j ../system-diagnostic.zip system-probe run-probe.sh system-probe.swift
-
       - name: Replace the assets
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.release.outputs.tag }}
           ASSET: ${{ steps.release.outputs.asset }}
         run: |
-          gh release upload "$TAG" "$ASSET" system-diagnostic.zip --clobber
+          gh release upload "$TAG" "$ASSET" --clobber
 
       - name: Repoint the list of changes
         env:

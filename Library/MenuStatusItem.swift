@@ -125,23 +125,24 @@ extension NSImage {
 @MainActor
 protocol AppMenuControllerDelegate: AnyObject {
     func appMenuDidChangeSpinnerAppearance(_ controller: AppMenuController)
-    func appMenuDidChangeUpdateInterval(_ controller: AppMenuController)
     func appMenuDidRequestDisplayRefresh(_ controller: AppMenuController)
     func appMenuDidRequestQuit(_ controller: AppMenuController)
 }
 
 enum LoginItemService {
     static var isEnabled: Bool {
-        get { SMAppService.mainApp.status == .enabled }
-        set {
-            if newValue {
-                if SMAppService.mainApp.status == .enabled {
-                    try? SMAppService.mainApp.unregister()
-                }
-                try? SMAppService.mainApp.register()
-            } else {
-                try? SMAppService.mainApp.unregister()
-            }
+        SMAppService.mainApp.status == .enabled
+    }
+
+    static var requiresApproval: Bool {
+        SMAppService.mainApp.status == .requiresApproval
+    }
+
+    static func setEnabled(_ enabled: Bool) throws {
+        if enabled {
+            try SMAppService.mainApp.register()
+        } else {
+            try SMAppService.mainApp.unregister()
         }
     }
 }
@@ -154,12 +155,10 @@ final class AppMenuController: NSObject {
     private let preferences = Preferences.shared
 
     private var displaysItem: NSMenuItem?
-    private var effectsItem: NSMenuItem?
+    private var effectItems: [NSMenuItem] = []
     private var rotationItem: NSMenuItem?
     private var backlightItem: NSMenuItem?
-    private var smoothScrollItem: NSMenuItem?
-
-    private let updateIntervals: [Double] = [0.5, 1.0, 1.5, 2.0]
+    private var autostartItem: NSMenuItem?
 
     func rebuild() {
         let menu = NSMenu()
@@ -173,10 +172,12 @@ final class AppMenuController: NSObject {
                           action: #selector(toggleStatusText),
                           state: preferences.showsCPUInMenuBar))
 
-        menu.addItem(item(localizedString("Enable Autostart"),
-                          symbol: "character",
-                          action: #selector(toggleLaunchAtLogin),
-                          state: LoginItemService.isEnabled))
+        let autostart = item(localizedString("Enable Autostart"),
+                             symbol: "character",
+                             action: #selector(toggleLaunchAtLogin),
+                             state: LoginItemService.isEnabled)
+        menu.addItem(autostart)
+        autostartItem = autostart
 
         menu.addItem(.separator())
 
@@ -187,27 +188,10 @@ final class AppMenuController: NSObject {
         menu.addItem(displays)
         displaysItem = displays
 
-        let steps = item(localizedString("Adjustment steps"), symbol: "display.and.screwdriver", action: nil)
-        steps.submenu = submenu(Preferences.adjustmentStepChoices.map { (String($0), $0 == preferences.adjustmentSteps) },
-                                action: #selector(changeAdjustmentSteps(sender:)))
-        steps.submenu?.addItem(.separator())
-        let reduceLastStep = NSMenuItem(title: localizedString("Reduce last step"),
-                                        action: #selector(toggleReduceLastStep(sender:)),
-                                        keyEquivalent: "")
-        reduceLastStep.target = self
-        reduceLastStep.state = preferences.reducesLastStep ? .on : .off
-        steps.submenu?.addItem(reduceLastStep)
-        menu.addItem(steps)
-
         menu.addItem(item(localizedString("Always use custom OSD"),
                           symbol: "dot.scope.display",
                           action: #selector(toggleCustomOSD),
                           state: preferences.alwaysUsesCustomOSD))
-
-        menu.addItem(item(localizedString("Use popup animation"),
-                          symbol: "lasso.badge.sparkles",
-                          action: #selector(togglePopUpAnimation),
-                          state: preferences.usesPopUpAnimation))
 
         menu.addItem(.separator())
 
@@ -228,42 +212,26 @@ final class AppMenuController: NSObject {
                           action: #selector(toggleExternalAddress),
                           state: preferences.showsExternalAddress))
 
-        menu.addItem(item(localizedString("System chart color"),
-                          symbol: "paintpalette",
-                          action: #selector(toggleSystemChartColor),
-                          state: preferences.usesSystemChartColor))
-
-        let smoothScroll = item(localizedString("Smooth mouse scroll"),
-                                symbol: "computermouse",
-                                action: #selector(toggleSmoothScroll),
-                                state: preferences.usesSmoothScroll)
-        menu.addItem(smoothScroll)
-        smoothScrollItem = smoothScroll
-
         menu.addItem(.separator())
 
         let spinners = item(localizedString("Spinners"), symbol: "checklist.unchecked", action: nil)
         spinners.submenu = spinnersSubmenu()
         menu.addItem(spinners)
 
-        let intervals = item(localizedString("Data update every"), symbol: "progress.indicator", action: nil)
-        intervals.submenu = submenu(updateIntervals.map {
-            (String($0) + " " + localizedString("Second"), $0 == preferences.updateInterval)
-        }, action: #selector(changeUpdateInterval(sender:)))
-        menu.addItem(intervals)
-
-        let effects = item(localizedString("Spinners Effects"), symbol: "wand.and.sparkles.inverse", action: nil)
-        effects.submenu = submenu(SpinnerEffect.allCases.map {
+        let effects = item(localizedString("Effects"), symbol: "wand.and.sparkles.inverse", action: nil)
+        let effectsSubmenu = submenu(SpinnerEffect.allCases.map {
             ($0.title, $0.rawValue == preferences.spinnerEffect)
         }, action: #selector(changeEffect(sender:)))
-        menu.addItem(effects)
-        effectsItem = effects
+        effectItems = effectsSubmenu.items
 
         let rotation = item(localizedString("Invert rotation"),
                             symbol: "circle.righthalf.filled.inverse",
                             action: #selector(toggleRotation),
                             state: preferences.invertsRotation)
-        menu.addItem(rotation)
+        effectsSubmenu.addItem(.separator())
+        effectsSubmenu.addItem(rotation)
+        effects.submenu = effectsSubmenu
+        menu.addItem(effects)
         rotationItem = rotation
 
         menu.addItem(.separator())
@@ -295,12 +263,10 @@ final class AppMenuController: NSObject {
 
     func refreshSpinnerState() {
         let style = SpinnerCatalog.style(validating: preferences.spinnerName)
-        effectsItem?.action = style.supportsEffect ? #selector(changeEffect(sender:)) : nil
-        effectsItem?.isEnabled = style.supportsEffect
-
-        let isAnimated = style.frameCount > 1
-        rotationItem?.action = isAnimated ? #selector(toggleRotation(sender:)) : nil
-        rotationItem?.isEnabled = isAnimated
+        for item in effectItems {
+            item.isEnabled = style.supportsEffect
+        }
+        rotationItem?.isEnabled = style.frameCount > 1
     }
 
     private func accentSymbol(_ name: String, describedBy description: String) -> NSImage? {
@@ -379,8 +345,16 @@ final class AppMenuController: NSObject {
     }
 
     @objc private func toggleLaunchAtLogin(sender: NSMenuItem) {
-        LoginItemService.isEnabled.toggle()
+        do {
+            try LoginItemService.setEnabled(!LoginItemService.isEnabled)
+        } catch {
+            SMAppService.openSystemSettingsLoginItems()
+        }
+
         sender.state = LoginItemService.isEnabled ? .on : .off
+        if LoginItemService.requiresApproval {
+            SMAppService.openSystemSettingsLoginItems()
+        }
     }
 
     @objc private func toggleCustomOSD(sender: NSMenuItem) {
@@ -393,7 +367,7 @@ final class AppMenuController: NSObject {
         preferences.usesKeyboardBacklightKeys.toggle()
         sender.state = preferences.usesKeyboardBacklightKeys ? .on : .off
         
-        let backlight = KeyboardBacklight.shared
+        let backlight = KeyboardController.shared
         
         if preferences.usesKeyboardBacklightKeys {
             // Включаем функционал - сохраняем и отключаем автояркость
@@ -410,6 +384,7 @@ final class AppMenuController: NSObject {
                 backlight.setSavedAutoBrightnessState(nil)
             }
         }
+        KeyboardController.shared.update()
     }
 
     @objc private func toggleLocalization(sender: NSMenuItem) {
@@ -419,58 +394,19 @@ final class AppMenuController: NSObject {
         delegate?.appMenuDidChangeSpinnerAppearance(self)
     }
 
-    @objc private func togglePopUpAnimation(sender: NSMenuItem) {
-        preferences.usesPopUpAnimation.toggle()
-        sender.state = preferences.usesPopUpAnimation ? .on : .off
-    }
-
     @objc private func toggleExternalAddress(sender: NSMenuItem) {
         preferences.showsExternalAddress.toggle()
         sender.state = preferences.showsExternalAddress ? .on : .off
     }
 
-    @objc private func toggleSystemChartColor(sender: NSMenuItem) {
-        preferences.usesSystemChartColor.toggle()
-        sender.state = preferences.usesSystemChartColor ? .on : .off
-        rebuild()
-        delegate?.appMenuDidChangeSpinnerAppearance(self)
-    }
-
-    @objc private func toggleSmoothScroll(sender: NSMenuItem) {
-        preferences.usesSmoothScroll.toggle()
-        sender.state = preferences.usesSmoothScroll ? .on : .off
-        MouseInput.shared.setEnabled(preferences.usesSmoothScroll)
-    }
-
     func refreshDeviceItems() {
-        backlightItem?.isHidden = !KeyboardBacklight.shared.isAvailable
-        smoothScrollItem?.isHidden = !MouseInput.hasThirdPartyMouse
+        backlightItem?.isHidden = !KeyboardController.shared.isAvailable
+        autostartItem?.state = LoginItemService.isEnabled ? .on : .off
     }
 
     @objc private func toggleRotation(sender: NSMenuItem) {
         preferences.invertsRotation.toggle()
         sender.state = preferences.invertsRotation ? .on : .off
-    }
-
-    @objc private func changeAdjustmentSteps(sender: NSMenuItem) {
-        selectExclusively(sender)
-        preferences.adjustmentSteps = Int(sender.title) ?? preferences.adjustmentSteps
-    }
-
-    @objc private func toggleReduceLastStep(sender: NSMenuItem) {
-        preferences.reducesLastStep.toggle()
-        sender.state = preferences.reducesLastStep ? .on : .off
-    }
-
-    @objc private func changeUpdateInterval(sender: NSMenuItem) {
-        selectExclusively(sender)
-
-        let value = sender.title
-            .replacingOccurrences(of: localizedString("Second"), with: "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        preferences.updateInterval = Double(value) ?? preferences.updateInterval
-
-        delegate?.appMenuDidChangeUpdateInterval(self)
     }
 
     @objc private func changeSpinner(sender: NSMenuItem) {
@@ -515,8 +451,6 @@ final class AppMenuController: NSObject {
 
         if alert.runModal() == .alertFirstButtonReturn {
             NSWorkspace.shared.open(UpdateChecker.repositoryURL)
-        } else {
-            alert.window.close()
         }
     }
 }
@@ -547,6 +481,7 @@ final class StatusItemController: NSObject {
         }
 
         popover.contentViewController = usageController
+        popover.behavior = .transient
 
         animator.onFrame = { [weak self] image in
             self?.statusItem.button?.image = image
@@ -598,7 +533,6 @@ final class StatusItemController: NSObject {
     @objc private func resume() {
         reloadSpinner()
 
-        let interval = preferences.updateInterval
         var newToken: UUID?
         if metricsObserver == nil {
             let token = UUID()
@@ -614,7 +548,7 @@ final class StatusItemController: NSObject {
                     self?.apply(snapshot)
                 }
             }
-            await metrics.start(interval: interval)
+            await metrics.start(interval: 1.0)
         }
 
         DisplayManager.shared.setNeedsRefresh()
@@ -673,13 +607,14 @@ final class StatusItemController: NSObject {
 
     private func showPopover() {
         guard let button = statusItem.button else { return }
-        popover.animates = preferences.usesPopUpAnimation
+        popover.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         button.window?.layoutIfNeeded()
+        NSApp.activate(ignoringOtherApps: true)
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         startClickMonitoring()
     }
 
-    func closePopover() {
+    @objc func closePopover() {
         usageController.closeDetail()
         if popover.isShown {
             popover.performClose(nil)
@@ -691,14 +626,11 @@ final class StatusItemController: NSObject {
         guard clickMonitors.isEmpty else { return }
         let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown]
 
-        let global = NSEvent.addGlobalMonitorForEvents(matching: clicks, handler: { [weak self] event in
-            self?.dismiss(for: event)
-        })
         let local = NSEvent.addLocalMonitorForEvents(matching: clicks, handler: { [weak self] event in
             self?.dismiss(for: event)
             return event
         })
-        clickMonitors = [global, local].compactMap { $0 }
+        clickMonitors = [local].compactMap { $0 }
     }
 
     private func stopClickMonitoring() {
@@ -732,6 +664,10 @@ final class StatusItemController: NSObject {
                                                selector: #selector(reloadMenu),
                                                name: NSColor.systemColorsDidChangeNotification,
                                                object: nil)
+        NotificationCenter.default.addObserver(self,
+                                               selector: #selector(closePopover),
+                                               name: NSApplication.didResignActiveNotification,
+                                               object: nil)
 
         let center = NSWorkspace.shared.notificationCenter
         center.addObserver(self, selector: #selector(resume), name: NSWorkspace.didWakeNotification, object: nil)
@@ -754,11 +690,6 @@ extension StatusItemController: NSMenuDelegate {
 extension StatusItemController: AppMenuControllerDelegate {
     func appMenuDidChangeSpinnerAppearance(_ controller: AppMenuController) {
         reloadSpinner()
-    }
-
-    func appMenuDidChangeUpdateInterval(_ controller: AppMenuController) {
-        let interval = preferences.updateInterval
-        Task { await metrics.start(interval: interval) }
     }
 
     func appMenuDidRequestDisplayRefresh(_ controller: AppMenuController) {

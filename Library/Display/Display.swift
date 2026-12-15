@@ -8,8 +8,6 @@ import IOKit
 class Display: Equatable {
     public let identifier: CGDirectDisplayID
     public var name: String
-    public var resolution: CGSize
-    public var savedVolume: Float = 0
 
     nonisolated public static func == (lhs: Display, rhs: Display) -> Bool {
         lhs.identifier == rhs.identifier
@@ -18,72 +16,29 @@ class Display: Equatable {
     init(_ identifier: CGDirectDisplayID, name: String) {
         self.identifier = identifier
         self.name = name
-        self.resolution = Display.pixelResolution(of: identifier)
-    }
-
-    public static func pixelResolution(of identifier: CGDirectDisplayID) -> CGSize {
-        var size: CGSize
-
-        if let mode = CGDisplayCopyDisplayMode(identifier) {
-            size = CGSize(width: mode.pixelWidth, height: mode.pixelHeight)
-        } else {
-            size = CGSize(width: CGDisplayPixelsWide(identifier), height: CGDisplayPixelsHigh(identifier))
-        }
-
-        if abs(CGDisplayRotation(identifier).truncatingRemainder(dividingBy: 180)) > 45 {
-            size = CGSize(width: size.height, height: size.width)
-        }
-
-        return size
-    }
-
-    @discardableResult
-    public func refreshResolution() -> CGSize {
-        resolution = Display.pixelResolution(of: identifier)
-        return resolution
     }
 
     public func isBuiltIn() -> Bool {
         CGDisplayIsBuiltin(identifier) != 0
     }
 
-    public func isHDR() -> Bool {
-        guard let screen = NSScreen.screens.first(where: { $0.displayID == identifier }) else { return false }
-        return screen.maximumPotentialExtendedDynamicRangeColorComponentValue > 1.0
-    }
-
     public func hasVolumeControl() -> Bool {
         name == AudioOutput.name(of: AudioOutput.defaultDeviceID)
     }
 
-    public func saveCurrentBrightness(valueBrightness: Float) {
-        Preferences.shared.setBrightness(valueBrightness, forDisplay: name)
+    public func getCurrentBrightness() -> Float? {
+        nil
     }
 
-    public func saveCurrentVolume(valueVolume: Float) {
-        Preferences.shared.setVolume(valueVolume, forDisplay: name)
+    public func getCurrentVolume() -> Float? {
+        let volume = AudioOutput.volume(of: AudioOutput.defaultDeviceID) * 100
+        return volume >= 0 ? volume : nil
     }
 
-    public func getCurrentBrightness() -> Float {
-        Preferences.shared.brightness(forDisplay: name) ?? 100
-    }
-
-    public func getCurrentVolume() -> Float {
-        let deviceID = AudioOutput.defaultDeviceID
-
-        if name != AudioOutput.name(of: deviceID) {
-            return AudioOutput.volume(of: deviceID) * 100
-        }
-        return Preferences.shared.volume(forDisplay: name) ?? 0
-    }
-
-    public func setBrightness(valueBrightness: Float) {
-        saveCurrentBrightness(valueBrightness: valueBrightness)
-    }
+    public func setBrightness(valueBrightness: Float) {}
 
     public func setVolume(valueVolume: Float) {
         AudioOutput.setVolume(valueVolume / 100, for: AudioOutput.defaultDeviceID)
-        saveCurrentVolume(valueVolume: valueVolume)
     }
 }
 
@@ -102,9 +57,9 @@ final class AppleDisplay: Display {
         super.init(identifier, name: name)
     }
 
-    override func getCurrentBrightness() -> Float {
+    override func getCurrentBrightness() -> Float? {
         var brightness: Float = 0
-        DisplayServicesGetBrightness(identifier, &brightness)
+        guard DisplayServicesGetBrightness(identifier, &brightness) == 0 else { return nil }
         return brightness * 100
     }
 
@@ -112,7 +67,6 @@ final class AppleDisplay: Display {
         displayQueue.sync {
             _ = DisplayServicesSetBrightness(identifier, valueBrightness / 100)
         }
-        saveCurrentBrightness(valueBrightness: valueBrightness)
     }
 }
 
@@ -121,28 +75,109 @@ final class OtherDisplay: Display {
     enum Command: UInt8 {
         case luminance = 0x10
         case audioSpeakerVolume = 0x62
+        case audioMute = 0x8D
 
         static let brightness = luminance
     }
 
     var ddcService: IOAVService?
 
+    private(set) var supportsAudioMute = false
+    private(set) var currentBrightness: Float?
+    private(set) var maximumBrightness: UInt16?
+    private(set) var currentVolume: Float?
+    private(set) var maximumVolume: UInt16?
+    private(set) var lastNonZeroVolume: Float?
+
     private var lastSentValue: [Command: UInt16] = [:]
+    private var pendingValues: [Command: UInt16] = [:]
+    private var pendingTasks: [Command: DispatchWorkItem] = [:]
+    private var writingCommands: Set<Command> = []
+
+    override func getCurrentBrightness() -> Float? {
+        currentBrightness
+    }
+
+    override func getCurrentVolume() -> Float? {
+        if name == AudioOutput.name(of: AudioOutput.defaultDeviceID) {
+            return currentVolume
+        }
+        return super.getCurrentVolume()
+    }
 
     override func setBrightness(valueBrightness: Float) {
-        writeDDCValues(command: .brightness, value: UInt16(valueBrightness))
-        saveCurrentBrightness(valueBrightness: valueBrightness)
+        guard currentBrightness != nil else { return }
+        writeDDCValues(command: .brightness, value: rawValue(valueBrightness, maximum: maximumBrightness))
     }
 
     override func setVolume(valueVolume: Float) {
-        let deviceID = AudioOutput.defaultDeviceID
-
-        if name == AudioOutput.name(of: deviceID) {
-            writeDDCValues(command: .audioSpeakerVolume, value: UInt16(valueVolume))
-        } else {
-            AudioOutput.setVolume(valueVolume / 100, for: deviceID)
+        guard name == AudioOutput.name(of: AudioOutput.defaultDeviceID) else {
+            super.setVolume(valueVolume: valueVolume)
+            return
         }
-        saveCurrentVolume(valueVolume: valueVolume)
+        guard currentVolume != nil else { return }
+        writeDDCValues(command: .audioSpeakerVolume, value: rawValue(valueVolume, maximum: maximumVolume))
+    }
+
+    func refreshLevels() {
+        currentBrightness = nil
+        currentVolume = nil
+
+        let box = ServiceBox(service: ddcService)
+        DisplayManager.shared.globalDDCQueue.async { [weak self] in
+            let brightness = DDC.read(service: box.service, command: Command.brightness.rawValue)
+            let volume = DDC.read(service: box.service, command: Command.audioSpeakerVolume.rawValue)
+            let audioMute = DDC.read(service: box.service, command: Command.audioMute.rawValue)
+
+            Task { @MainActor in
+                guard let self else { return }
+                self.updateLevels(brightness: brightness, volume: volume, audioMute: audioMute)
+                DisplayManager.shared.levelsDidUpdate()
+            }
+        }
+    }
+
+    private func updateLevels(brightness: DDC.ReadResult?, volume: DDC.ReadResult?, audioMute: DDC.ReadResult?) {
+        if let brightness {
+            maximumBrightness = brightness.maximum
+            currentBrightness = Self.normalized(brightness)
+        }
+        if let volume {
+            maximumVolume = volume.maximum
+            currentVolume = Self.normalized(volume)
+            if let currentVolume, currentVolume > 0 {
+                lastNonZeroVolume = currentVolume
+            }
+        }
+        supportsAudioMute = audioMute != nil
+    }
+
+    private static func normalized(_ result: DDC.ReadResult) -> Float? {
+        guard result.maximum > 0 else { return nil }
+        return min(max(Float(result.current) / Float(result.maximum) * 100, 0), 100)
+    }
+
+    func setMuted(_ muted: Bool) {
+        guard currentVolume != nil else { return }
+
+        if supportsAudioMute {
+            writeDDCValues(command: .audioMute, value: muted ? 1 : 0)
+            return
+        }
+
+        if muted {
+            if let currentVolume, currentVolume > 0 {
+                lastNonZeroVolume = currentVolume
+                setVolume(valueVolume: 0)
+            }
+        } else if let lastNonZeroVolume {
+            setVolume(valueVolume: lastNonZeroVolume)
+        }
+    }
+
+    private func rawValue(_ value: Float, maximum: UInt16?) -> UInt16 {
+        let maximum = maximum ?? 100
+        return UInt16((min(max(value, 0), 100) / 100 * Float(maximum)).rounded())
     }
 
     private struct ServiceBox: @unchecked Sendable {
@@ -150,13 +185,61 @@ final class OtherDisplay: Display {
     }
 
     private func writeDDCValues(command: Command, value: UInt16) {
-        guard lastSentValue[command] != value else { return }
-        lastSentValue[command] = value
+        guard lastSentValue[command] != value, pendingValues[command] != value else { return }
+        pendingValues[command] = value
+        scheduleWrite(command)
+    }
 
-        let box = ServiceBox(service: ddcService)
-        DisplayManager.shared.globalDDCQueue.async(flags: .barrier) {
-            _ = DDC.write(service: box.service, command: command.rawValue, value: value)
+    private func scheduleWrite(_ command: Command) {
+        pendingTasks[command]?.cancel()
+        guard !writingCommands.contains(command), pendingValues[command] != nil else { return }
+
+        let work = DispatchWorkItem { [weak self] in
+            self?.flush(command)
         }
+        pendingTasks[command] = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + DisplayManager.shared.nextDDCWriteDelay(), execute: work)
+    }
+
+    private func flush(_ command: Command) {
+        pendingTasks[command] = nil
+        guard !writingCommands.contains(command), let value = pendingValues.removeValue(forKey: command) else { return }
+
+        writingCommands.insert(command)
+        DisplayManager.shared.markDDCWriteStarted()
+        let box = ServiceBox(service: ddcService)
+
+        DisplayManager.shared.globalDDCQueue.async { [weak self] in
+            let success = DDC.write(service: box.service, command: command.rawValue, value: value)
+            Task { @MainActor in
+                self?.finishWrite(command, value: value, success: success)
+            }
+        }
+    }
+
+    private func finishWrite(_ command: Command, value: UInt16, success: Bool) {
+        writingCommands.remove(command)
+
+        if success {
+            lastSentValue[command] = value
+            switch command {
+            case .luminance:
+                if let maximumBrightness, maximumBrightness > 0 {
+                    currentBrightness = Float(value) / Float(maximumBrightness) * 100
+                }
+            case .audioSpeakerVolume:
+                if let maximumVolume, maximumVolume > 0 {
+                    currentVolume = Float(value) / Float(maximumVolume) * 100
+                    if let currentVolume, currentVolume > 0 {
+                        lastNonZeroVolume = currentVolume
+                    }
+                }
+            case .audioMute:
+                break
+            }
+        }
+
+        scheduleWrite(command)
     }
 }
 
@@ -170,7 +253,9 @@ final class DisplayManager {
     private let osd = OSDController.shared
     private let preferences = Preferences.shared
     private var pendingRefresh: DispatchWorkItem?
+    private var lastDDCWriteDate: TimeInterval?
     private static let debounceDelay: TimeInterval = 1.0
+    private static let ddcWriteInterval: TimeInterval = 0.04
 
     private init() {}
 
@@ -181,18 +266,9 @@ final class DisplayManager {
             }
         }, nil)
         AudioOutput.observeDefaultDeviceChanges {
-            DisplayManager.shared.showOutputVolume()
+            KeyboardController.shared.update()
         }
         setNeedsRefresh()
-    }
-
-    func showOutputVolume() {
-        guard handlesVolumeKeys,
-              let display = displays.first(where: { $0.hasVolumeControl() }) ?? displays.first
-        else { return }
-
-        let isMuted = AudioOutput.isMuted(AudioOutput.defaultDeviceID)
-        osd.show(.volume(display.getCurrentVolume(), isMuted: isMuted, scale: preferences.adjustmentScale()))
     }
 
     func setNeedsRefresh() {
@@ -209,11 +285,8 @@ final class DisplayManager {
         configureDisplays { [weak self] displays in
             self?.onDisplaysChanged?(displays)
 
-            if AccessibilityPermission.check() {
-                MediaKeyMonitor.shared.start()
-                KeyboardBacklight.shared.syncBrightness()
-                MouseInput.shared.setEnabled(Preferences.shared.usesSmoothScroll)
-            }
+            KeyboardController.shared.update()
+            KeyboardController.shared.syncBrightness()
 
             UpdateChecker.shared.check()
         }
@@ -278,8 +351,23 @@ final class DisplayManager {
             for otherDisplay in self.getOtherDisplays()
             where otherDisplay.identifier == serviceMatch.displayID && serviceMatch.service != nil {
                 otherDisplay.ddcService = serviceMatch.service
+                otherDisplay.refreshLevels()
             }
         }
+    }
+
+    func levelsDidUpdate() {
+        onDisplaysChanged?(displays)
+        KeyboardController.shared.update()
+    }
+
+    func nextDDCWriteDelay() -> TimeInterval {
+        guard let lastDDCWriteDate else { return 0 }
+        return max(0, Self.ddcWriteInterval - (Date.timeIntervalSinceReferenceDate - lastDDCWriteDate))
+    }
+
+    func markDDCWriteStarted() {
+        lastDDCWriteDate = Date.timeIntervalSinceReferenceDate
     }
 
     private func configureDisplays(completion: (([Display]) -> Void)? = nil) {
@@ -325,69 +413,83 @@ final class DisplayManager {
     }
 
     public func hasBrightnessControl() -> Bool {
-        displays.contains { !$0.isBuiltIn() && !$0.isHDR() }
+        displays.contains { $0.getCurrentBrightness() != nil }
+    }
+
+    var hasExternalAudioOutput: Bool {
+        getOtherDisplays().contains { $0.hasVolumeControl() }
     }
 
     private var handlesVolumeKeys: Bool {
-        preferences.alwaysUsesCustomOSD || displays.contains { $0.hasVolumeControl() }
+        preferences.alwaysUsesCustomOSD || hasExternalAudioOutput
     }
 
-    public func toggleMute() -> MediaKeyHandlingResult {
-        guard handlesVolumeKeys else { return .passThrough }
+    public func toggleMute() {
+        guard handlesVolumeKeys else { return }
 
         let deviceID = AudioOutput.defaultDeviceID
         let shouldMute = !AudioOutput.isMuted(deviceID)
 
         if AudioOutput.setMuted(shouldMute, for: deviceID) {
-            let volumeValue = displays.first?.getCurrentVolume() ?? 0
+            let volumeValue = max(AudioOutput.volume(of: deviceID) * 100, 0)
             osd.show(.volume(volumeValue, isMuted: shouldMute, scale: preferences.adjustmentScale()))
-            return .consumed
+            return
         }
 
         for display in displays {
-            var volumeValue = display.getCurrentVolume()
-            if volumeValue == 0 {
-                volumeValue = display.savedVolume
-            } else {
-                display.savedVolume = volumeValue
-                volumeValue = 0
+            if let otherDisplay = display as? OtherDisplay {
+                otherDisplay.setMuted(shouldMute)
+                osd.show(.volume(otherDisplay.currentVolume ?? 0, isMuted: shouldMute, scale: preferences.adjustmentScale()))
+            } else if let currentVolume = display.getCurrentVolume(), currentVolume > 0 {
+                osd.show(value: 0, kind: .volume, scale: preferences.adjustmentScale())
+                display.setVolume(valueVolume: 0)
             }
-
-            osd.show(value: Float(volumeValue), kind: .volume, scale: preferences.adjustmentScale())
-            display.setVolume(valueVolume: Float(volumeValue))
         }
 
-        return .consumed
+        return
     }
 
-    public func setVolume(isUp: Bool, fine: Bool = false) -> MediaKeyHandlingResult {
-        guard handlesVolumeKeys else { return .passThrough }
+    public func setVolume(isUp: Bool, fine: Bool = false) {
+        guard handlesVolumeKeys else { return }
 
         let scale = preferences.adjustmentScale(fine: fine)
 
-        for display in displays {
-            let volumeValue = scale.next(from: display.getCurrentVolume(), isUp: isUp)
+        if !hasExternalAudioOutput {
+            let deviceID = AudioOutput.defaultDeviceID
+            let currentVolume = AudioOutput.volume(of: deviceID) * 100
+            guard currentVolume >= 0 else { return }
 
+            let volumeValue = scale.next(from: currentVolume, isUp: isUp)
+            AudioOutput.setVolume(volumeValue / 100, for: deviceID)
             osd.show(value: volumeValue, kind: .volume, scale: scale)
-            display.setVolume(valueVolume: Float(volumeValue))
+            return
         }
 
-        return .consumed
+        for display in displays {
+            guard let currentVolume = display.getCurrentVolume() else { continue }
+            let volumeValue = scale.next(from: currentVolume, isUp: isUp)
+
+            osd.show(value: volumeValue, kind: .volume, scale: scale)
+            display.setVolume(valueVolume: volumeValue)
+        }
+
+        return
     }
 
-    public func setBrightness(isUp: Bool, fine: Bool = false) -> MediaKeyHandlingResult {
+    public func setBrightness(isUp: Bool, fine: Bool = false) {
         let scale = preferences.adjustmentScale(fine: fine)
 
         if !hasBrightnessControl() && !preferences.alwaysUsesCustomOSD {
-            return .passThrough
+            return
         }
 
         for display in displays {
-            let brightnessValue = scale.next(from: display.getCurrentBrightness(), isUp: isUp)
+            guard let currentBrightness = display.getCurrentBrightness() else { continue }
+            let brightnessValue = scale.next(from: currentBrightness, isUp: isUp)
 
-            osd.show(value: brightnessValue, kind: .displayBrightness, scale: scale)
-            display.setBrightness(valueBrightness: Float(brightnessValue))
+            osd.show(value: brightnessValue, scale: scale)
+            display.setBrightness(valueBrightness: brightnessValue)
         }
-        return .consumed
+        return
     }
 }

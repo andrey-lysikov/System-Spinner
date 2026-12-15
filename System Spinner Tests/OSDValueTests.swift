@@ -17,19 +17,6 @@ struct OSDValueTests {
         #expect(OSDValue(value: input).value == expected)
     }
 
-    @Test("Volume icon follows the level", arguments: [
-        (Float(0), "speaker.slash.fill"),
-        (1, "speaker.wave.1.fill"),
-        (32, "speaker.wave.1.fill"),
-        (33, "speaker.wave.2.fill"),
-        (65, "speaker.wave.2.fill"),
-        (66, "speaker.wave.3.fill"),
-        (100, "speaker.wave.3.fill"),
-    ])
-    func volumeIcon(value: Float, expected: String) {
-        #expect(OSDValue(value: value, kind: .volume).iconName == expected)
-    }
-
     @Test("Brightness icon switches at 80", arguments: [
         (Float(0), "sun.min"),
         (79, "sun.min"),
@@ -37,10 +24,10 @@ struct OSDValueTests {
         (100, "sun.max"),
     ])
     func brightnessIcon(value: Float, expected: String) {
-        #expect(OSDValue(value: value, kind: .displayBrightness).iconName == expected)
+        #expect(OSDValue(value: value).iconName == expected)
     }
 
-    @Test("Keyboard backlight icon is filled while the backlight is on", arguments: [
+    @Test("Keyboard backlight icon reflects whether it is on", arguments: [
         (Float(0), "keyboard"),
         (1, "keyboard.fill"),
         (100, "keyboard.fill"),
@@ -59,8 +46,9 @@ struct OSDValueTests {
 struct DisplayedVolumeTests {
     @Test("A muted output is shown as silent whatever its level", arguments: [Float(0), 37, 100])
     func mutedIsSilent(level: Float) {
-        #expect(OSDValue.volume(level, isMuted: true).value == 0)
-        #expect(OSDValue.volume(level, isMuted: true).iconName == "speaker.slash.fill")
+        let scale = AdjustmentScale(steps: 16)
+        #expect(OSDValue.volume(level, isMuted: true, scale: scale).value == 0)
+        #expect(OSDValue.volume(level, isMuted: true, scale: scale).iconName == "speaker.slash.fill")
     }
 
     @Test("An unmuted output is shown at its level", arguments: [
@@ -69,12 +57,8 @@ struct DisplayedVolumeTests {
         (100, 100),
     ])
     func unmutedShowsLevel(level: Float, expected: Float) {
-        #expect(OSDValue.volume(level, isMuted: false, separators: 24).value == expected)
-        #expect(OSDValue.volume(level, isMuted: false, separators: 24).separatorSteps == 24)
-    }
-
-    @Test("An unreadable level is shown as silent")
-    func unreadableIsSilent() {
-        #expect(OSDValue.volume(-100, isMuted: false).value == 0)
+        let scale = AdjustmentScale(steps: 24)
+        #expect(OSDValue.volume(level, isMuted: false, scale: scale).value == expected)
+        #expect(OSDValue.volume(level, isMuted: false, scale: scale).separatorSteps == 24)
     }
 }

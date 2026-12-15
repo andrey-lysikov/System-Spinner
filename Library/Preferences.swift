@@ -32,16 +32,20 @@ extension String {
 }
 
 enum AccentPalette {
+    private static var hasSpecificSystemAccent: Bool {
+        UserDefaults.standard.object(forKey: "AppleAccentColor") != nil
+    }
+
     static var normal: NSColor {
-        Preferences.shared.usesSystemChartColor ? .controlAccentColor : .labelColor
+        hasSpecificSystemAccent ? .controlAccentColor : .labelColor
     }
 
     static var critical: NSColor {
-        Preferences.shared.usesSystemChartColor ? .controlAccentColor : .systemRed
+        hasSpecificSystemAccent ? .controlAccentColor : .systemRed
     }
-    
+
     static var iconTint: NSColor? {
-        Preferences.shared.usesSystemChartColor ? .controlAccentColor : nil
+        hasSpecificSystemAccent ? .controlAccentColor : nil
     }
 }
 
@@ -116,33 +120,15 @@ enum SpinnerCatalog {
     }
 }
 
-/// Adjustment levels from 0 to 100. With `reducesLastStep` the step between 0 and the
-/// first division gets extra ticks (8 → 4, 16 → 2, 24 → 1, 32 → none),
-/// so the quietest/dimmest non-zero level is not a big jump from zero.
 struct AdjustmentScale: Equatable {
     let steps: Int
-    let lastStepDivisions: Int
 
-    init(steps: Int, reducesLastStep: Bool = false) {
+    init(steps: Int) {
         self.steps = max(steps, 1)
-        lastStepDivisions = reducesLastStep ? Self.lastStepDivisions(steps: self.steps) : 1
-    }
-
-    /// Number of parts the first step is split into: extra ticks + 1.
-    static func lastStepDivisions(steps: Int) -> Int {
-        switch steps {
-        case ...8: return 5
-        case ...16: return 3
-        case ..<Preferences.fineAdjustmentSteps: return 2
-        default: return 1
-        }
     }
 
     var levels: [Float] {
-        let step = 100 / Float(steps)
-        let first = (0 ..< lastStepDivisions).map { Float($0) * step / Float(lastStepDivisions) }
-        let regular = (1 ... steps).map { Float($0) * step }
-        return first + regular
+        [0] + (1 ... steps).map { Float($0) * 100 / Float(steps) }
     }
 
     func next(from value: Float, isUp: Bool) -> Float {
@@ -156,19 +142,24 @@ struct AdjustmentScale: Equatable {
 final class Preferences: @unchecked Sendable {
     static let shared = Preferences()
 
-    private static let obsoleteKeys = ["group.lastCheckVersion"]
-
     private init() {
-        for key in Self.obsoleteKeys {
-            UserDefaults.standard.removeObject(forKey: key)
+        Self.removeLegacyValues()
+    }
+
+    @available(*, deprecated, message: "One-time preference cleanup; remove in the next release")
+    private static func removeLegacyValues() {
+        let defaults = UserDefaults.standard
+        let obsoleteKeys = ["group.lastCheckVersion", "adjSteps", "adjReduceLastStep", "usePopUpAnimation", "systemChartColor", "spinnerUpdateInterval"]
+        for key in obsoleteKeys {
+            defaults.removeObject(forKey: key)
+        }
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("brightness.") || key.hasPrefix("volume.") {
+            defaults.removeObject(forKey: key)
         }
     }
 
     @Stored("spinnerActive", "Loader")
     var spinnerName: String
-
-    @Stored("spinnerUpdateInterval", 1.0)
-    var updateInterval: Double
 
     @Stored("enableStatusText", false)
     var showsCPUInMenuBar: Bool
@@ -185,41 +176,18 @@ final class Preferences: @unchecked Sendable {
     @Stored("alwaysUseCustomOSD", false)
     var alwaysUsesCustomOSD: Bool
 
-    @Stored("adjSteps", 16)
-    var adjustmentSteps: Int
-
-    static let adjustmentStepChoices = [8, 16, 24, 32]
-    static let fineAdjustmentSteps = adjustmentStepChoices.max() ?? 32
-
-    static func adjustmentSteps(base: Int, fine: Bool) -> Int {
-        fine ? max(base, fineAdjustmentSteps) : base
-    }
-
-    func adjustmentSteps(fine: Bool) -> Int {
-        Self.adjustmentSteps(base: adjustmentSteps, fine: fine)
-    }
-
-    @Stored("adjReduceLastStep", false)
-    var reducesLastStep: Bool
+    static let defaultAdjustmentSteps = 16
+    static let fineAdjustmentSteps = 32
 
     func adjustmentScale(fine: Bool = false) -> AdjustmentScale {
-        AdjustmentScale(steps: adjustmentSteps(fine: fine), reducesLastStep: reducesLastStep)
+        AdjustmentScale(steps: fine ? Self.fineAdjustmentSteps : Self.defaultAdjustmentSteps)
     }
-
-    @Stored("usePopUpAnimation", true)
-    var usesPopUpAnimation: Bool
 
     @Stored("showExternalAddress", true)
     var showsExternalAddress: Bool
 
-    @Stored("systemChartColor", true)
-    var usesSystemChartColor: Bool
-
     @Stored("keyboardBacklightKeys", false)
     var usesKeyboardBacklightKeys: Bool
-
-    @Stored("smoothMouseScroll", false)
-    var usesSmoothScroll: Bool
 
     @Stored("lastVersionCheckTime", 0.0)
     private var lastVersionCheckTime: TimeInterval
@@ -227,14 +195,6 @@ final class Preferences: @unchecked Sendable {
     var lastVersionCheck: Date? {
         get { lastVersionCheckTime > 0 ? Date(timeIntervalSince1970: lastVersionCheckTime) : nil }
         set { lastVersionCheckTime = newValue?.timeIntervalSince1970 ?? 0 }
-    }
-
-    func brightness(forDisplay name: String) -> Float? {
-        UserDefaults.standard.object(forKey: "brightness." + name) as? Float
-    }
-
-    func setBrightness(_ value: Float, forDisplay name: String) {
-        UserDefaults.standard.set(value, forKey: "brightness." + name)
     }
 
     func keyboardBacklight(forKeyboard identifier: UInt64) -> Float? {
@@ -246,13 +206,6 @@ final class Preferences: @unchecked Sendable {
         UserDefaults.standard.set(value, forKey: "keyboardBacklight.\(identifier)")
     }
 
-    func volume(forDisplay name: String) -> Float? {
-        UserDefaults.standard.object(forKey: "volume." + name) as? Float
-    }
-
-    func setVolume(_ value: Float, forDisplay name: String) {
-        UserDefaults.standard.set(value, forKey: "volume." + name)
-    }
 }
 
 private let englishLocalizationPath = Bundle.main.path(forResource: "en", ofType: "lproj")

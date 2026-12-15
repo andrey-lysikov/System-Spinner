@@ -15,21 +15,15 @@ struct OSDValue: Equatable {
     var value: Float
     var kind: Kind
     var separatorSteps: Int
-    var lastStepDivisions: Int
 
-    init(value: Float = 0.0, kind: Kind = .volume, separatorSteps: Int = 16, lastStepDivisions: Int = 1) {
+    init(value: Float = 0.0, kind: Kind = .displayBrightness, separatorSteps: Int = 16) {
         self.value = max(0.0, min(100.0, value))
         self.kind = kind
         self.separatorSteps = separatorSteps
-        self.lastStepDivisions = max(lastStepDivisions, 1)
     }
 
     init(value: Float, kind: Kind, scale: AdjustmentScale) {
-        self.init(value: value, kind: kind, separatorSteps: scale.steps, lastStepDivisions: scale.lastStepDivisions)
-    }
-
-    static func volume(_ level: Float, isMuted: Bool, separators: Int = 16) -> OSDValue {
-        OSDValue(value: isMuted ? 0 : level, kind: .volume, separatorSteps: separators)
+        self.init(value: value, kind: kind, separatorSteps: scale.steps)
     }
 
     static func volume(_ level: Float, isMuted: Bool, scale: AdjustmentScale) -> OSDValue {
@@ -61,15 +55,11 @@ final class OSDController {
 
     private lazy var window = OSDWindow()
     private var hideTask: Task<Void, Never>?
-    private static let visibleDuration: Duration = .seconds(2.5)
+    private static let visibleDuration: Duration = .seconds(1.6)
 
     private init() {}
 
-    func show(value: Float, kind: OSDValue.Kind, separators: Int = 16) {
-        show(OSDValue(value: value, kind: kind, separatorSteps: separators))
-    }
-
-    func show(value: Float, kind: OSDValue.Kind, scale: AdjustmentScale) {
+    func show(value: Float, kind: OSDValue.Kind = .displayBrightness, scale: AdjustmentScale) {
         show(OSDValue(value: value, kind: kind, scale: scale))
     }
 
@@ -92,14 +82,16 @@ final class OSDController {
 @MainActor
 final class OSDWindow: NSPanel {
     private let hostingView: NSHostingView<OSDView>
-    private static let pillSize = NSSize(width: 280, height: 64)
-    private static let contentPadding: CGFloat = 48
-    private static let glassMargin: CGFloat = 16
-    private static let pillBottomInset: CGFloat = 156
+    private static let pillSize = NSSize(width: 308, height: 64)
+    private static let shadowInset: CGFloat = 24
+    private static let trailingInset: CGFloat = 12
+    private static let topInset: CGFloat = 8
+    private static let windowSize = NSSize(
+        width: pillSize.width + shadowInset * 2,
+        height: pillSize.height + shadowInset * 2
+    )
 
-    private static let windowSize = NSSize(width: pillSize.width + (contentPadding + glassMargin) * 2,
-                                           height: pillSize.height + (contentPadding + glassMargin) * 2)
-    private static let bottomInset = pillBottomInset - contentPadding - glassMargin
+    private var generation = 0
 
     @objc(_hasActiveAppearance) dynamic func _hasActiveAppearance() -> Bool { true }
 
@@ -115,15 +107,17 @@ final class OSDWindow: NSPanel {
 
         isFloatingPanel = true
         level = .screenSaver
+        appearance = NSAppearance(named: .darkAqua)
         isOpaque = false
         backgroundColor = .clear
         hasShadow = false
         titleVisibility = .hidden
         titlebarAppearsTransparent = true
         isMovableByWindowBackground = false
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .ignoresCycle]
         hidesOnDeactivate = false
-        ignoresMouseEvents = true
+        ignoresMouseEvents = false
+        isReleasedWhenClosed = false
 
         hostingView.sizingOptions = []
         hostingView.wantsLayer = true
@@ -133,93 +127,78 @@ final class OSDWindow: NSPanel {
         contentView = hostingView
     }
 
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+
     func showWithAnimation() {
-        updatePosition()
+        generation += 1
+        let target = targetFrame()
 
-        let animates = Preferences.shared.usesPopUpAnimation
-
-        if isVisible {
-            if alphaValue < 1.0 {
-                if animates {
-                    animator().alphaValue = 1.0
-                } else {
-                    alphaValue = 1.0
-                }
-            }
-            return
-        }
-
-        hostingView.layoutSubtreeIfNeeded()
-
-        guard animates else {
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            setFrame(target, display: false)
             alphaValue = 1.0
             orderFrontRegardless()
             return
         }
 
+        if isVisible {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.15
+                self.animator().setFrame(target, display: true)
+                self.animator().alphaValue = 1.0
+            }
+            return
+        }
+
+        hostingView.layoutSubtreeIfNeeded()
+        setFrame(target.offsetBy(dx: 0, dy: 12), display: false)
         alphaValue = 0.0
         orderFrontRegardless()
 
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.3
+            context.duration = 0.2
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            self.animator().setFrame(target, display: true)
             self.animator().alphaValue = 1.0
         }
     }
 
     func hideWithAnimation() {
-        guard Preferences.shared.usesPopUpAnimation else {
+        let token = generation
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             orderOut(nil)
             return
         }
 
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.3
+            context.duration = 0.25
             context.timingFunction = CAMediaTimingFunction(name: .easeIn)
             self.animator().alphaValue = 0.0
         } completionHandler: {
             Task { @MainActor [weak self = self] in
-                guard let self, alphaValue == 0.0 else { return }
+                guard let self, generation == token, alphaValue == 0.0 else { return }
                 orderOut(nil)
             }
         }
     }
 
-    private func updatePosition() {
-        guard let screen = Self.activeScreen() else { return }
-        let frame = screen.frame
-        let size = Self.pointSize(of: screen)
-        setFrame(NSRect(x: (frame.minX + (size.width - Self.windowSize.width) / 2).rounded(),
-                        y: frame.minY + Self.bottomInset,
-                        width: Self.windowSize.width,
-                        height: Self.windowSize.height),
-                 display: false)
+    private func targetFrame() -> NSRect {
+        guard let screen = Self.activeScreen() else { return frame }
+        let screenFrame = screen.frame
+        let menuBarHeight = screenFrame.maxY - screen.visibleFrame.maxY
+        let pillFrame = NSRect(
+            x: screenFrame.maxX - Self.pillSize.width - Self.trailingInset,
+            y: screenFrame.maxY - menuBarHeight - Self.topInset - Self.pillSize.height,
+            width: Self.pillSize.width,
+            height: Self.pillSize.height
+        )
+
+        return pillFrame.insetBy(dx: -Self.shadowInset, dy: -Self.shadowInset)
     }
 
     private static func activeScreen() -> NSScreen? {
         let mouseLocation = NSEvent.mouseLocation
         return NSScreen.screens.first { $0.frame.contains(mouseLocation) } ?? NSScreen.main
-    }
-
-    private static func pointSize(of screen: NSScreen) -> CGSize {
-        let screenSize = screen.frame.size
-        let scale = screen.backingScaleFactor
-
-        guard scale > 0,
-              let identifier = screen.displayID,
-              let display = DisplayManager.shared.display(withID: identifier)
-        else {
-            return screenSize
-        }
-
-        let resolution = display.refreshResolution()
-        let size = CGSize(width: resolution.width / scale, height: resolution.height / scale)
-
-        guard abs(size.width - screenSize.width) <= 1, abs(size.height - screenSize.height) <= 1 else {
-            return screenSize
-        }
-
-        return size
     }
 }
 
@@ -233,7 +212,7 @@ struct OSDView: View {
 
     var body: some View {
         OSDIndicatorView(value: value)
-            .padding(48)
+            .padding(24)
             .onReceive(OSDController.shared.valuePublisher) {
                 value = $0
             }
@@ -243,104 +222,124 @@ struct OSDView: View {
 struct OSDIndicatorView: View {
     let value: OSDValue
 
-    @Environment(\.colorScheme) private var colorScheme
+    @State private var isHovering = false
+    @State private var isDarkSystemTheme = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var backgroundTint: NSColor {
-        colorScheme == .dark
-            ? NSColor.black.withAlphaComponent(0.5)
-            : NSColor.white.withAlphaComponent(0.5)
-    }
+    private let knobSize = NSSize(width: 20, height: 20)
+    private let themeChangedNotification = Notification.Name("AppleInterfaceThemeChangedNotification")
 
     private var foregroundTint: Color {
-        colorScheme == .dark ? .white : .black
-    }
-
-    private var accentTint: Color {
-        Preferences.shared.usesSystemChartColor ? Color(nsColor: AccentPalette.normal) : foregroundTint
+        isDarkSystemTheme ? .white : .black
     }
 
     var body: some View {
         let content = HStack(spacing: 16) {
             icon
-            VStack(spacing: 4) {
-                bar
-                scale
+            Group {
+                if isHovering {
+                    slider
+                        .transition(.opacity)
+                } else {
+                    segmentedScale
+                        .transition(.opacity)
+                }
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 16)
-        .frame(width: 280, height: 64)
+        .foregroundStyle(foregroundTint)
+        .padding(.horizontal, 24)
+        .frame(width: 308, height: 64)
 
-        GlassEffectContainer(tintColor: backgroundTint) { content }
-            .frame(width: 280, height: 64)
+        GlassEffectContainer { content }
+            .frame(width: 308, height: 64)
+            .onHover { isHovering = $0 }
+            .onAppear(perform: updateSystemTheme)
+            .onReceive(DistributedNotificationCenter.default.publisher(for: themeChangedNotification)) { _ in
+                updateSystemTheme()
+            }
+            .animation(reduceMotion ? nil : .smooth(duration: 0.15), value: value.value)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.15), value: isHovering)
     }
 
     @ViewBuilder
     private var icon: some View {
-        let image = Image(systemName: value.iconName)
+        let image = Image(systemName: value.iconName, variableValue: Double(value.value) / 100)
             .font(.system(size: 24, weight: .medium))
-            .frame(width: 28)
-            .foregroundStyle(accentTint.opacity(0.8))
+            .frame(width: 32)
 
-        if Preferences.shared.usesPopUpAnimation {
-            image.contentTransition(.symbolEffect(.replace))
-        } else {
+        if reduceMotion {
             image
+        } else {
+            image.contentTransition(.symbolEffect(.replace))
         }
     }
 
-    private var bar: some View {
-        GeometryReader { geometry in
-            ZStack(alignment: .leading) {
-                Capsule().fill(foregroundTint.opacity(0.25))
-                if value.value > 0 {
+    private var segmentedScale: some View {
+        HStack(spacing: 3) {
+            ForEach(0 ..< max(value.separatorSteps, 1), id: \.self) { index in
+                segment(fill: segmentFill(at: index))
+            }
+        }
+        .frame(height: knobSize.height)
+    }
+
+    private func segment(fill: CGFloat) -> some View {
+        Capsule()
+            .fill(foregroundTint.opacity(0.28))
+            .overlay(alignment: .leading) {
+                GeometryReader { geometry in
                     Capsule()
-                        .fill(accentTint)
-                        .frame(width: geometry.size.width * CGFloat(value.value / 100))
+                        .fill(foregroundTint)
+                        .frame(width: geometry.size.width * fill)
                 }
             }
-        }
-        .frame(height: 4)
+            .frame(maxWidth: .infinity)
+            .frame(height: 3)
     }
 
-    private var scale: some View {
+    private func updateSystemTheme() {
+        let appearance = NSApplication.shared.effectiveAppearance
+        isDarkSystemTheme = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+    }
+
+    private func segmentFill(at index: Int) -> CGFloat {
+        let steps = max(value.separatorSteps, 1)
+        return min(max(CGFloat(value.value / 100) * CGFloat(steps) - CGFloat(index), 0), 1)
+    }
+
+    private var slider: some View {
         GeometryReader { geometry in
-            let steps = max(value.separatorSteps, 1)
-            let divisions = value.lastStepDivisions
-            let stepWidth = max(geometry.size.width - 1, 0) / CGFloat(steps)
-            let extraTicks = divisions > 1 ? Array(1 ..< divisions) : []
+            let progress = CGFloat(value.value / 100)
+            let travel = max(geometry.size.width - knobSize.width, 0)
+            let offset = travel * progress
 
             ZStack(alignment: .leading) {
-                ForEach(0 ... steps, id: \.self) { index in
-                    tick(height: index % 4 == 0 ? 6 : 3)
-                        .offset(x: CGFloat(index) * stepWidth)
-                }
-                ForEach(extraTicks, id: \.self) { index in
-                    tick(height: 2)
-                        .offset(x: CGFloat(index) / CGFloat(divisions) * stepWidth)
-                }
-            }
-            .frame(width: geometry.size.width, height: geometry.size.height, alignment: .leading)
-        }
-        .frame(height: 2)
-    }
+                Capsule()
+                    .fill(foregroundTint.opacity(0.28))
+                    .frame(height: 2)
 
-    private func tick(height: CGFloat) -> some View {
-        Rectangle()
-            .fill(foregroundTint.opacity(0.8))
-            .frame(width: 1, height: height)
+                Capsule()
+                    .fill(foregroundTint)
+                    .frame(width: offset + knobSize.width / 2, height: 2)
+
+                Capsule()
+                    .fill(foregroundTint)
+                    .frame(width: knobSize.width, height: knobSize.height)
+                    .shadow(color: .black.opacity(0.2), radius: 4, y: 1)
+                    .offset(x: offset)
+            }
+        }
+        .frame(height: knobSize.height)
     }
 }
 
 struct GlassEffectContainer<Content: View>: NSViewRepresentable {
-    let tintColor: NSColor?
     let content: Content
 
-    private let cornerRadius: CGFloat = 28
-    private let style: NSGlassEffectView.Style = .regular
+    private let cornerRadius: CGFloat = 32
+    private let style: NSGlassEffectView.Style = .clear
 
-    init(tintColor: NSColor? = nil, @ViewBuilder content: () -> Content) {
-        self.tintColor = tintColor
+    init(@ViewBuilder content: () -> Content) {
         self.content = content()
     }
 
@@ -352,7 +351,6 @@ struct GlassEffectContainer<Content: View>: NSViewRepresentable {
         let glassView = NSGlassEffectView(frame: .zero)
         glassView.cornerRadius = cornerRadius
         glassView.style = style
-        glassView.tintColor = tintColor
 
         let hostingView = context.coordinator.hostingView
         hostingView.frame = glassView.bounds
@@ -364,7 +362,6 @@ struct GlassEffectContainer<Content: View>: NSViewRepresentable {
     func updateNSView(_ nsView: NSGlassEffectView, context: Context) {
         nsView.cornerRadius = cornerRadius
         nsView.style = style
-        nsView.tintColor = tintColor
         context.coordinator.hostingView.rootView = content
         context.coordinator.hostingView.frame = nsView.bounds
     }

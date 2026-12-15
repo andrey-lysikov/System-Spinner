@@ -78,7 +78,7 @@ class UsageViewController: NSViewController {
         let hostingController = NSHostingController(rootView: ChartContentView(chartItems: dataModel))
         hostingController.preferredContentSize = NSSize(width: 420, height: 400)
         popupChart.contentViewController = hostingController
-        popupChart.behavior = .applicationDefined
+        popupChart.behavior = .transient
     }
 
     override func viewDidAppear() {
@@ -113,8 +113,8 @@ class UsageViewController: NSViewController {
             button?.contentTintColor = AccentPalette.iconTint
         }
 
-        popupChart.animates = Preferences.shared.usesPopUpAnimation
-        view.window?.makeKey()
+        popupChart.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        view.window?.makeFirstResponder(view)
     }
 
     override func viewWillDisappear() {
