@@ -62,7 +62,9 @@ jobs:
           xcodebuild -project "System Spinner.xcodeproj" \
                      -scheme "System Spinner" \
                      -configuration Release \
+                     -destination 'platform=macOS,arch=arm64' \
                      -archivePath "build/System Spinner.xcarchive" \
+                     CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= \
                      archive
 
           xcodebuild -exportArchive \
