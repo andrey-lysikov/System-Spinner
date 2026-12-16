@@ -21,15 +21,16 @@ final class SpinnerAnimator {
 
     func load(style: SpinnerStyle, effect: SpinnerEffect) {
         self.style = style
+        let supportedEffect = style.supportedEffect(effect)
         let height = NSStatusBar.system.thickness - 2
 
         if style.isDrawn {
             let state = SkyWeatherService.shared.sky
             skyState = state
-            frames = SkyIcon.frames(state, height: height, effect: effect)
+            frames = SkyIcon.frames(state, height: height, effect: supportedEffect)
         } else {
             skyState = nil
-            frames = loadFrames(style: style, effect: effect, height: height)
+            frames = loadFrames(style: style, effect: supportedEffect, height: height)
         }
 
         currentFrame = 0
@@ -155,6 +156,7 @@ final class AppMenuController: NSObject {
     private let preferences = Preferences.shared
 
     private var displaysItem: NSMenuItem?
+    private var effectsItem: NSMenuItem?
     private var effectItems: [NSMenuItem] = []
     private var rotationItem: NSMenuItem?
     private var backlightItem: NSMenuItem?
@@ -225,13 +227,14 @@ final class AppMenuController: NSObject {
         effectItems = effectsSubmenu.items
 
         let rotation = item(localizedString("Invert rotation"),
-                            symbol: "circle.righthalf.filled.inverse",
+                            symbol: "",
                             action: #selector(toggleRotation),
                             state: preferences.invertsRotation)
         effectsSubmenu.addItem(.separator())
         effectsSubmenu.addItem(rotation)
         effects.submenu = effectsSubmenu
         menu.addItem(effects)
+        effectsItem = effects
         rotationItem = rotation
 
         menu.addItem(.separator())
@@ -263,8 +266,16 @@ final class AppMenuController: NSObject {
 
     func refreshSpinnerState() {
         let style = SpinnerCatalog.style(validating: preferences.spinnerName)
-        for item in effectItems {
+        let selectedEffect = SpinnerEffect(rawValue: preferences.spinnerEffect) ?? .original
+        let supportedEffect = style.supportedEffect(selectedEffect)
+        if preferences.spinnerEffect != supportedEffect.rawValue {
+            preferences.spinnerEffect = supportedEffect.rawValue
+        }
+
+        effectsItem?.isEnabled = style.supportsEffect
+        for (item, effect) in zip(effectItems, SpinnerEffect.allCases) {
             item.isEnabled = style.supportsEffect
+            item.state = effect == supportedEffect ? .on : .off
         }
         rotationItem?.isEnabled = style.frameCount > 1
     }
@@ -278,7 +289,10 @@ final class AppMenuController: NSObject {
     private func item(_ title: String, symbol: String, action: Selector?, state: Bool = false) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
         item.target = self
-        item.image = accentSymbol(symbol, describedBy: title)
+        
+        if !symbol.isEmpty {
+            item.image = accentSymbol(symbol, describedBy: title)
+        }
         
         if #available(macOS 27.0, *) {
             item.preferredImageVisibility = .visible

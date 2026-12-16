@@ -42,12 +42,6 @@ class Display: Equatable {
     }
 }
 
-extension NSScreen {
-    var displayID: CGDirectDisplayID? {
-        deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
-    }
-}
-
 @MainActor
 final class AppleDisplay: Display {
     private let displayQueue: DispatchQueue
@@ -408,10 +402,6 @@ final class DisplayManager {
         self.displays.compactMap { $0 as? OtherDisplay }
     }
 
-    public func display(withID identifier: CGDirectDisplayID) -> Display? {
-        self.displays.first { $0.identifier == identifier }
-    }
-
     public func hasBrightnessControl() -> Bool {
         displays.contains { $0.getCurrentBrightness() != nil }
     }
@@ -451,6 +441,27 @@ final class DisplayManager {
         return
     }
 
+    @discardableResult
+    public func setVolume(_ value: Float) -> Bool {
+        guard handlesVolumeKeys else { return false }
+        let volumeValue = min(max(value, 0), 100)
+
+        if !hasExternalAudioOutput {
+            let deviceID = AudioOutput.defaultDeviceID
+            guard AudioOutput.volume(of: deviceID) >= 0 else { return false }
+            AudioOutput.setVolume(volumeValue / 100, for: deviceID)
+            return true
+        }
+
+        var didSetVolume = false
+        for display in displays {
+            guard display.getCurrentVolume() != nil else { continue }
+            display.setVolume(valueVolume: volumeValue)
+            didSetVolume = true
+        }
+        return didSetVolume
+    }
+
     public func setVolume(isUp: Bool, fine: Bool = false) {
         guard handlesVolumeKeys else { return }
 
@@ -476,6 +487,20 @@ final class DisplayManager {
         }
 
         return
+    }
+
+    @discardableResult
+    public func setBrightness(_ value: Float) -> Bool {
+        guard hasBrightnessControl() || preferences.alwaysUsesCustomOSD else { return false }
+        let brightnessValue = min(max(value, 0), 100)
+        var didSetBrightness = false
+
+        for display in displays {
+            guard display.getCurrentBrightness() != nil else { continue }
+            display.setBrightness(valueBrightness: brightnessValue)
+            didSetBrightness = true
+        }
+        return didSetBrightness
     }
 
     public func setBrightness(isUp: Bool, fine: Bool = false) {

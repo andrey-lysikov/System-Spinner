@@ -67,6 +67,10 @@ struct SpinnerStyle {
     func frameName(at index: Int) -> String {
         frameCount == 1 ? name : "\(name) \(index)"
     }
+
+    func supportedEffect(_ effect: SpinnerEffect) -> SpinnerEffect {
+        supportsEffect ? effect : .original
+    }
 }
 
 enum SpinnerEffect: Int, CaseIterable {
@@ -103,7 +107,7 @@ enum SpinnerCatalog {
         SpinnerStyle(name: "Rainbow Pie", frameCount: 15, supportsEffect: false),
         SpinnerStyle(name: "Recharges", frameCount: 8),
         SpinnerStyle(name: "Rotation Color Well", frameCount: 24, supportsEffect: false, speedCoefficient: 2),
-        SpinnerStyle(name: "Sun & Moon", frameCount: 24, isDrawn: true),
+        SpinnerStyle(name: "Sun & Moon", frameCount: 24, supportsEffect: false, isDrawn: true),
         SpinnerStyle(name: "Waves", frameCount: 17),
         SpinnerStyle(name: "Wheel", frameCount: 24),
         SpinnerStyle(name: "App Icon", frameCount: 1),

@@ -1,6 +1,7 @@
 //  Copyright © AndreyLysikov
 //  SPDX-License-Identifier: Apache-2.0
 
+import CoreGraphics
 import Testing
 @testable import System_Spinner
 
@@ -17,10 +18,10 @@ struct OSDValueTests {
         #expect(OSDValue(value: input).value == expected)
     }
 
-    @Test("Brightness icon switches at 80", arguments: [
+    @Test("Brightness icon switches at 60", arguments: [
         (Float(0), "sun.min"),
-        (79, "sun.min"),
-        (80, "sun.max"),
+        (59, "sun.min"),
+        (60, "sun.max"),
         (100, "sun.max"),
     ])
     func brightnessIcon(value: Float, expected: String) {
@@ -39,6 +40,24 @@ struct OSDValueTests {
     @Test("Default separator count matches the default preference")
     func defaultSeparators() {
         #expect(OSDValue().separatorSteps == 16)
+    }
+
+    @Test("Slider position maps to the full value range", arguments: [
+        (CGFloat(-10), Float(0)),
+        (10, 0),
+        (60, 25),
+        (110, 50),
+        (160, 75),
+        (210, 100),
+        (300, 100),
+    ])
+    func sliderPosition(location: CGFloat, expected: Float) {
+        #expect(OSDValue.sliderValue(at: location, width: 220, knobWidth: 20) == expected)
+    }
+
+    @Test("A slider without travel stays at zero")
+    func sliderWithoutTravel() {
+        #expect(OSDValue.sliderValue(at: 50, width: 20, knobWidth: 20) == 0)
     }
 }
 

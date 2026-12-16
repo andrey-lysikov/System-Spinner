@@ -75,4 +75,15 @@ struct SpinnerCatalogTests {
         #expect(SpinnerEffect.automatic.rawValue == 4)
         #expect(SpinnerEffect(rawValue: 99) == nil)
     }
+
+    @Test("Styles without effect support always use Original")
+    func unsupportedStylesUseOriginal() {
+        let supported = SpinnerStyle(name: "Supported", frameCount: 1)
+        let unsupported = SpinnerStyle(name: "Unsupported", frameCount: 1, supportsEffect: false)
+
+        for effect in SpinnerEffect.allCases {
+            #expect(supported.supportedEffect(effect) == effect)
+            #expect(unsupported.supportedEffect(effect) == .original)
+        }
+    }
 }

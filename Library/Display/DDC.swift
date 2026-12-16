@@ -33,10 +33,14 @@ class DDC: NSObject {
         case unsupported
         case invalid
     }
-
-    private static let readWaitTime: UInt32 = 50000
+    
     private static let numOfReadAttempts = 4
-
+    private static let numOfWriteCycles = 2
+    private static let numOfRetryAttempts = 4
+    private static let readWaitTime: UInt32 = 50000
+    private static let writeSleepTime: UInt32 = 10000
+    private static let retrySleepTime: UInt32 = 20000
+    
     static func getServiceMatches(displayIDs: [CGDirectDisplayID]) -> [ServiceMatch] {
         let ioregServicesForMatching = self.getIoregServicesForMatching()
         var matchedDisplayServices: [ServiceMatch] = []
@@ -64,11 +68,6 @@ class DDC: NSObject {
         }
         return matchedDisplayServices
     }
-
-    private static let writeSleepTime: UInt32 = 10000
-    private static let numOfWriteCycles = 2
-    private static let numOfRetryAttempts = 4
-    private static let retrySleepTime: UInt32 = 20000
 
     static func write(service: IOAVService?, command: UInt8, value: UInt16) -> Bool {
         var send: [UInt8] = [command, UInt8(value >> 8), UInt8(value & 255)]

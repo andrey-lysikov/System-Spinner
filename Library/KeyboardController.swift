@@ -1,4 +1,4 @@
-//  Copyright © (yu) zmlabs, AndreyLysikov
+//  Copyright © AndreyLysikov
 //  SPDX-License-Identifier: Apache-2.0
 
 import AppKit

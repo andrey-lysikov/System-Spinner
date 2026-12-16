@@ -1,4 +1,4 @@
-//  Copyright © (yu) zmlabs, AndreyLysikov
+//  Copyright © AndreyLysikov
 //  SPDX-License-Identifier: Apache-2.0
 
 import Combine
@@ -30,10 +30,17 @@ struct OSDValue: Equatable {
         OSDValue(value: isMuted ? 0 : level, kind: .volume, scale: scale)
     }
 
+    static func sliderValue(at location: CGFloat, width: CGFloat, knobWidth: CGFloat) -> Float {
+        let travel = max(width - knobWidth, 0)
+        guard travel > 0 else { return 0 }
+        let progress = min(max((location - knobWidth / 2) / travel, 0), 1)
+        return Float(progress * 100)
+    }
+
     var iconName: String {
         switch kind {
         case .displayBrightness:
-            return value < 80 ? "sun.min" : "sun.max"
+            return value < 60 ? "sun.min" : "sun.max"
         case .keyboardBacklight:
             return value <= 0 ? "keyboard" : "keyboard.fill"
         case .volume:
@@ -55,6 +62,8 @@ final class OSDController {
 
     private lazy var window = OSDWindow()
     private var hideTask: Task<Void, Never>?
+    private var isHovering = false
+    private var isDragging = false
     private static let visibleDuration: Duration = .seconds(1.6)
 
     private init() {}
@@ -69,12 +78,53 @@ final class OSDController {
         window.showWithAnimation()
     }
 
+    func setHovering(_ hovering: Bool) {
+        guard isHovering != hovering else { return }
+        isHovering = hovering
+
+        if hovering {
+            hideTask?.cancel()
+            if window.isVisible {
+                window.showWithAnimation()
+            }
+        } else if !isDragging {
+            scheduleHide()
+        }
+    }
+
+    func setDragging(_ dragging: Bool) {
+        guard isDragging != dragging else { return }
+        isDragging = dragging
+
+        if dragging {
+            hideTask?.cancel()
+        } else if !isHovering {
+            scheduleHide()
+        }
+    }
+
+    func setValue(_ newValue: Float) {
+        let current = currentValue
+        let value = OSDValue(value: newValue, kind: current.kind, separatorSteps: current.separatorSteps)
+
+        switch current.kind {
+        case .volume:
+            guard DisplayManager.shared.setVolume(value.value) else { return }
+        case .displayBrightness:
+            guard DisplayManager.shared.setBrightness(value.value) else { return }
+        case .keyboardBacklight:
+            guard KeyboardController.shared.setBrightness(value.value) else { return }
+        }
+
+        valuePublisher.send(value)
+    }
+
     private func scheduleHide() {
         hideTask?.cancel()
         hideTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: Self.visibleDuration)
-            guard !Task.isCancelled else { return }
-            self?.window.hideWithAnimation()
+            guard !Task.isCancelled, let self, !self.isHovering, !self.isDragging else { return }
+            self.window.hideWithAnimation()
         }
     }
 }
@@ -126,10 +176,7 @@ final class OSDWindow: NSPanel {
         hostingView.autoresizingMask = [.width, .height]
         contentView = hostingView
     }
-
-    override var canBecomeKey: Bool { false }
-    override var canBecomeMain: Bool { false }
-
+    
     func showWithAnimation() {
         generation += 1
         let target = targetFrame()
@@ -223,6 +270,7 @@ struct OSDIndicatorView: View {
     let value: OSDValue
 
     @State private var isHovering = false
+    @State private var isDragging = false
     @State private var isDarkSystemTheme = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -237,7 +285,7 @@ struct OSDIndicatorView: View {
         let content = HStack(spacing: 16) {
             icon
             Group {
-                if isHovering {
+                if isHovering || isDragging {
                     slider
                         .transition(.opacity)
                 } else {
@@ -252,7 +300,10 @@ struct OSDIndicatorView: View {
 
         GlassEffectContainer { content }
             .frame(width: 308, height: 64)
-            .onHover { isHovering = $0 }
+            .onHover {
+                isHovering = $0
+                OSDController.shared.setHovering($0)
+            }
             .onAppear(perform: updateSystemTheme)
             .onReceive(DistributedNotificationCenter.default.publisher(for: themeChangedNotification)) { _ in
                 updateSystemTheme()
@@ -328,8 +379,34 @@ struct OSDIndicatorView: View {
                     .shadow(color: .black.opacity(0.2), radius: 4, y: 1)
                     .offset(x: offset)
             }
+            .contentShape(Rectangle())
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { gesture in
+                        guard geometry.size.width > knobSize.width else { return }
+                        if !isDragging {
+                            isDragging = true
+                            OSDController.shared.setDragging(true)
+                        }
+                        updateSliderValue(at: gesture.location.x, width: geometry.size.width)
+                    }
+                    .onEnded { gesture in
+                        updateSliderValue(at: gesture.location.x, width: geometry.size.width)
+                        isDragging = false
+                        OSDController.shared.setDragging(false)
+                    }
+            )
+            .onDisappear {
+                guard isDragging else { return }
+                isDragging = false
+                OSDController.shared.setDragging(false)
+            }
         }
         .frame(height: knobSize.height)
+    }
+
+    private func updateSliderValue(at location: CGFloat, width: CGFloat) {
+        OSDController.shared.setValue(OSDValue.sliderValue(at: location, width: width, knobWidth: knobSize.width))
     }
 }
 

@@ -115,7 +115,7 @@ struct SkyTests {
             #expect(NSImage(named: SkyIcon.sunFrameName(at: index)) != nil)
         }
 
-        for weather in [SkyWeather.clear, .cloudy, .rainy] {
+        for weather in [SkyWeather.clear, .cloudy, .rainy, .snowy] {
             let day = SkyIcon.State(sunUp: true, dusk: 0, phase: 0, weather: weather)
             let sun = SkyIcon.frames(day, height: 22, effect: .original)
             #expect(sun.count == SkyIcon.frameCount)
@@ -130,7 +130,7 @@ struct SkyTests {
         }
     }
 
-    @Test("Weather codes sort into clear, cloudy and rainy")
+    @Test("Weather codes sort into clear, cloudy, rainy and snowy")
     func weatherCodes() {
         #expect(SkyWeather(weatherCode: 0) == .clear)
         #expect(SkyWeather(weatherCode: 1) == .clear)
@@ -139,10 +139,15 @@ struct SkyTests {
         #expect(SkyWeather(weatherCode: 45) == .cloudy)
         #expect(SkyWeather(weatherCode: 61) == .rainy)
         #expect(SkyWeather(weatherCode: 95) == .rainy)
+        #expect(SkyWeather(weatherCode: 71) == .snowy)
+        #expect(SkyWeather(weatherCode: 77) == .snowy)
+        #expect(SkyWeather(weatherCode: 85) == .snowy)
+        #expect(SkyWeather(weatherCode: 86) == .snowy)
 
         #expect(SkyWeather(weatherCode: 1, cloudCover: 30) == .clear)
         #expect(SkyWeather(weatherCode: 1, cloudCover: 60) == .cloudy)
         #expect(SkyWeather(weatherCode: 61, cloudCover: 20) == .rainy)
+        #expect(SkyWeather(weatherCode: 73, cloudCover: 20) == .snowy)
     }
 
     @Test("An Open-Meteo answer is read, a broken one is not")
@@ -166,6 +171,11 @@ struct SkyTests {
         #expect(SkyWeather(cloudCover: 30, rainPerHour: 0) == .clear)
         #expect(SkyWeather(cloudCover: 69, rainPerHour: 0.003) == .cloudy)
         #expect(SkyWeather(cloudCover: 20, rainPerHour: 0.2) == .rainy)
+        #expect(SkyWeather(cloudCover: 20, rainPerHour: 0.2, temperatureCelsius: 2) == .rainy)
+        #expect(SkyWeather(cloudCover: 20, rainPerHour: 0.2, temperatureCelsius: -2) == .snowy)
+
+        let snow = #"{"result":{"structuredContent":{"forecast":[{"values":{"surface.cloud_area_fraction":{"value":0.8},"surface.precipitation_flux":{"value":0.000056},"surface.air_temperature_2m":{"value":270.15}}}]}}}"#
+        #expect(SkyWeatherService.parseProjectEol(Data(snow.utf8)) == .snowy)
     }
 
     @Test("ProjectEOL is asked for the current hour")
@@ -178,5 +188,6 @@ struct SkyTests {
         #expect(body.contains(#""name":"get_weather_forecast""#))
         #expect(body.contains(#""start":"2026-09-24T12:00:00Z""#))
         #expect(body.contains(#""latitude":55.76"#))
+        #expect(body.contains(#""surface.air_temperature_2m""#))
     }
 }

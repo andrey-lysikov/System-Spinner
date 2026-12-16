@@ -121,10 +121,16 @@ enum SkyWeather: Equatable, Sendable {
     case clear
     case cloudy
     case rainy
+    case snowy
+
+    var isPrecipitating: Bool {
+        self == .rainy || self == .snowy
+    }
     
     init(weatherCode: Int) {
         switch weatherCode {
         case 2, 3, 45, 48: self = .cloudy
+        case 71, 73, 75, 77, 85, 86: self = .snowy
         case 51...: self = .rainy
         default: self = .clear
         }
@@ -135,8 +141,12 @@ enum SkyWeather: Equatable, Sendable {
         self = weather == .clear && cloudCover >= 50 ? .cloudy : weather
     }
 
-    init(cloudCover: Double, rainPerHour: Double) {
-        self = rainPerHour >= 0.1 ? .rainy : cloudCover >= 50 ? .cloudy : .clear
+    init(cloudCover: Double, rainPerHour: Double, temperatureCelsius: Double? = nil) {
+        if rainPerHour >= 0.1 {
+            self = temperatureCelsius.map { $0 <= 0 ? .snowy : .rainy } ?? .rainy
+        } else {
+            self = cloudCover >= 50 ? .cloudy : .clear
+        }
     }
 }
 
@@ -338,7 +348,7 @@ final class SkyWeatherService {
                     "longitude": NSDecimalNumber(string: String(format: "%.2f", location.longitude)),
                     "start": ISO8601DateFormatter().string(from: start),
                     "hours": 1,
-                    "parameters": ["surface.cloud_area_fraction", "surface.precipitation_flux"],
+                    "parameters": ["surface.cloud_area_fraction", "surface.precipitation_flux", "surface.air_temperature_2m"],
                 ] as [String: Any],
             ] as [String: Any],
         ]
@@ -359,7 +369,9 @@ final class SkyWeatherService {
               let flux = values["surface.precipitation_flux"]?.value
         else { return nil }
 
-        return SkyWeather(cloudCover: cover * 100, rainPerHour: max(0, flux) * 3600)
+        let temperature = values["surface.air_temperature_2m"]?.value
+        let temperatureCelsius = temperature.map { $0 - 273.15 }
+        return SkyWeather(cloudCover: cover * 100, rainPerHour: max(0, flux) * 3600, temperatureCelsius: temperatureCelsius)
     }
 
     nonisolated static func parse(_ data: Data) -> SkyWeather? {
@@ -444,10 +456,10 @@ enum SkyIcon {
 
     private static func draw(_ state: State, sun: NSImage?, progress: CGFloat, in rect: NSRect, tint: NSColor?) {
         let size = rect.width
-        let rainy = state.weather == .rainy
+        let precipitating = state.weather.isPrecipitating
         let body = state.weather == .clear
             ? rect
-            : NSRect(x: rect.minX, y: rect.minY + size * (rainy ? 0.28 : 0.22), width: size * 0.78, height: size * 0.78)
+            : NSRect(x: rect.minX, y: rect.minY + size * (precipitating ? 0.28 : 0.22), width: size * 0.78, height: size * 0.78)
 
         if state.sunUp {
             sun?.draw(in: body)
@@ -469,20 +481,31 @@ enum SkyIcon {
         guard state.weather != .clear else { return }
         let width = size * 0.78
         let sway = sin(2 * .pi * progress) * size * 0.02
-        let cloud = NSRect(x: rect.maxX - width - size * 0.02 + sway, y: rect.minY + size * (rainy ? 0.24 : 0.08),
+        let cloud = NSRect(x: rect.maxX - width - size * 0.02 + sway, y: rect.minY + size * (precipitating ? 0.24 : 0.08),
                            width: width, height: width * 0.52)
 
         if let tint {
-            drawCloudGlyph(in: cloud, rainy: rainy, color: tint)
-            if rainy {
+            drawCloudGlyph(in: cloud, precipitating: precipitating, color: tint)
+            switch state.weather {
+            case .rainy:
                 drops(under: cloud, progress: progress).fill()
+            case .snowy:
+                snowflakes(under: cloud, progress: progress).stroke()
+            case .clear, .cloudy:
+                break
             }
         } else {
-            if rainy {
+            switch state.weather {
+            case .rainy:
                 rgb(0.45, 0.70, 0.95).setFill()
                 drops(under: cloud, progress: progress).fill()
+            case .snowy:
+                rgb(0.75, 0.88, 1).setStroke()
+                snowflakes(under: cloud, progress: progress).stroke()
+            case .clear, .cloudy:
+                break
             }
-            drawCloud(in: cloud, rainy: rainy)
+            drawCloud(in: cloud, precipitating: precipitating)
         }
     }
 
@@ -610,26 +633,46 @@ enum SkyIcon {
         return path
     }
 
-    private static func drawCloud(in box: NSRect, rainy: Bool) {
+    private static func snowflakes(under box: NSRect, progress: CGFloat) -> NSBezierPath {
+        let path = NSBezierPath()
+        let radius = box.width * 0.055
+        path.lineWidth = max(0.5, box.width * 0.035)
+        path.lineCapStyle = .round
+
+        for (x, lag) in [(0.25, 0.0), (0.52, 1.0 / 3), (0.78, 2.0 / 3)] as [(CGFloat, CGFloat)] {
+            let fall = (progress + lag).truncatingRemainder(dividingBy: 1)
+            let centre = NSPoint(x: box.minX + x * box.width, y: box.minY + box.height * (0.05 - 0.55 * fall))
+
+            for angle in stride(from: 0.0, to: Double.pi, by: Double.pi / 3) {
+                let dx = CGFloat(cos(angle)) * radius
+                let dy = CGFloat(sin(angle)) * radius
+                path.move(to: NSPoint(x: centre.x - dx, y: centre.y - dy))
+                path.line(to: NSPoint(x: centre.x + dx, y: centre.y + dy))
+            }
+        }
+        return path
+    }
+
+    private static func drawCloud(in box: NSRect, precipitating: Bool) {
         let shape = cloudPath(in: box)
 
-        (rainy ? rgb(0.30, 0.32, 0.36) : rgb(0.45, 0.66, 0.86)).setStroke()
+        (precipitating ? rgb(0.30, 0.32, 0.36) : rgb(0.45, 0.66, 0.86)).setStroke()
         shape.lineWidth = max(1, box.width * 0.12)
         shape.stroke()
 
-        let gradient = rainy
+        let gradient = precipitating
             ? NSGradient(starting: rgb(0.66, 0.69, 0.73), ending: rgb(0.52, 0.55, 0.60))
             : NSGradient(starting: rgb(1, 1, 1), ending: rgb(0.80, 0.89, 0.97))
         gradient?.draw(in: shape, angle: -90)
 
-        rgb(1, 1, 1, rainy ? 0.35 : 0.9).setFill()
+        rgb(1, 1, 1, precipitating ? 0.35 : 0.9).setFill()
         for (x, y, w, h) in [(0.40, 0.72, 0.18, 0.12), (0.14, 0.40, 0.14, 0.12)] as [(CGFloat, CGFloat, CGFloat, CGFloat)] {
             NSBezierPath(ovalIn: NSRect(x: box.minX + x * box.width, y: box.minY + y * box.height,
                                         width: w * box.width, height: h * box.height)).fill()
         }
     }
 
-    private static func drawCloudGlyph(in box: NSRect, rainy: Bool, color: NSColor) {
+    private static func drawCloudGlyph(in box: NSRect, precipitating: Bool, color: NSColor) {
         let shape = cloudPath(in: box)
         let stroke = max(0.75, box.width * 0.09)
 
@@ -643,7 +686,7 @@ enum SkyIcon {
         color.set()
         shape.lineWidth = stroke * 2
         shape.stroke()
-        if rainy {
+        if precipitating {
             shape.fill()
         } else {
             // The inner half of the stroke would trace the overlapping bumps: clear it away.
