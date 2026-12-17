@@ -1,5 +1,17 @@
 # Changelog
 
+## 6.5
+
+- Replaced CGEventTap with HID UserKeyMapping and Carbon hotkeys to avoid TCC AX_TRANSPARENCY_INDICATOR on macOS 27.3
+- Fixed the DDC Get VCP Feature request so external keyboards can show and adjust brightness and volume after current levels are read
+- Removed smooth scrolling and Logitech mouse-button support, becase no CGEventTap support now
+- Display brightness and volume are now read directly from monitors using current/max VCP values instead of being stored in UserDefaults
+- Added a new Liquid Glass-style OSD and removed the custom adjustment-step setting
+- Animations now respect the system Reduce Motion setting
+- Charts use the selected system accent color, falling back to built-in colors when Multicolor is selected
+- Added efficiency-core temperature sensor support for M3, M4, and M6
+- Macos 27.3 full support
+
 ## 6.2
 - Add settings for fine change volume and brightnes
 - Hide local osd wen device is changed

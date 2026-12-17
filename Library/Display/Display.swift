@@ -406,6 +406,10 @@ final class DisplayManager {
         displays.contains { $0.getCurrentBrightness() != nil }
     }
 
+    var hasExternalDisplay: Bool {
+        displays.contains { !$0.isBuiltIn() }
+    }
+
     var hasExternalAudioOutput: Bool {
         getOtherDisplays().contains { $0.hasVolumeControl() && $0.currentVolume != nil }
     }

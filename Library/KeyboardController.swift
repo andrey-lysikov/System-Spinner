@@ -94,8 +94,15 @@ final class KeyboardController {
     }
 
     private struct RemappedService {
+        let registryID: UInt64
         let product: String
         let originalMapping: [MappingEntry]
+    }
+
+    private struct MappingService {
+        let registryID: UInt64
+        let product: String
+        let currentMapping: [MappingEntry]
     }
 
     private typealias MappingEntry = [String: Any]
@@ -116,18 +123,38 @@ final class KeyboardController {
 
     private static let keyboardBacklightDownUsage = hid(0xFF, 0x09)
     private static let keyboardBacklightUpUsage = hid(0xFF, 0x08)
+    private static let serviceUpdateDelay: TimeInterval = 0.5
+    private static let serviceChangedCallback: IOServiceMatchingCallback = { context, iterator in
+        while case let entry = IOIteratorNext(iterator), entry != IO_OBJECT_NULL {
+            IOObjectRelease(entry)
+        }
+        guard let context else { return }
+
+        let controller = Unmanaged<KeyboardController>.fromOpaque(context).takeUnretainedValue()
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                controller.scheduleServiceUpdate()
+            }
+        }
+    }
 
     private let preferences = Preferences.shared
     private let client: NSObject?
     private var lastKeyboardID: UInt64?
 
     private var remappedServices: [RemappedService] = []
+    private var mappedServiceIDs: Set<UInt64> = []
     private var groups: Set<MappingGroup> = []
     private var hotKeys: [EventHotKeyRef] = []
     private var hotKeyBindings: [UInt32: HotKeyBinding] = [:]
     private var eventHandler: EventHandlerRef?
     private var signalSources: [DispatchSourceSignal] = []
+    private var hidNotificationPort: IONotificationPortRef?
+    private var addedServicesIterator = io_iterator_t()
+    private var removedServicesIterator = io_iterator_t()
+    private var pendingServiceUpdate: DispatchWorkItem?
     private var didInstallSignalHandlers = false
+    private var didInstallServiceObservers = false
 
     private init() {
         dlopen(Self.frameworkPath, RTLD_LAZY)
@@ -144,9 +171,10 @@ final class KeyboardController {
 
     func update() {
         installSignalHandlersIfNeeded()
+        installServiceObserversIfNeeded()
 
         var requested: Set<MappingGroup> = []
-        if preferences.alwaysUsesCustomOSD || DisplayManager.shared.hasBrightnessControl() {
+        if Self.shouldRemapBrightness(alwaysUsesCustomOSD: preferences.alwaysUsesCustomOSD, hasExternalDisplay: DisplayManager.shared.hasExternalDisplay) {
             requested.insert(.displayBrightness)
         }
         if preferences.usesKeyboardBacklightKeys, isAvailable {
@@ -156,9 +184,14 @@ final class KeyboardController {
             requested.insert(.volume)
         }
 
-        guard requested != groups else { return }
-        stop()
-        groups = requested
+        let services = mappingServices()
+        let serviceIDs = Set(services.map(\.registryID))
+        let groupsChanged = requested != groups
+        guard Self.needsMappingUpdate(groupsChanged: groupsChanged, currentServiceIDs: serviceIDs, mappedServiceIDs: mappedServiceIDs) else { return }
+        if groupsChanged {
+            stop()
+            groups = requested
+        }
         guard !requested.isEmpty else { return }
 
         let actions = KeyboardMediaKey.allCases.filter { action in
@@ -171,13 +204,22 @@ final class KeyboardController {
             $0.group != .keyboardBacklight || requested.contains(.keyboardBacklightCustom)
         }
         do {
-            try installMappings(for: actions)
-            if !hotKeyActions.isEmpty, !installHotKeys(hotKeyActions) {
+            try installMappings(for: actions, services: services)
+            mappedServiceIDs = serviceIDs
+            if groupsChanged, !hotKeyActions.isEmpty, !installHotKeys(hotKeyActions) {
                 stop()
             }
         } catch {
             stop()
         }
+    }
+
+    nonisolated static func needsMappingUpdate(groupsChanged: Bool, currentServiceIDs: Set<UInt64>, mappedServiceIDs: Set<UInt64>) -> Bool {
+        groupsChanged || currentServiceIDs != mappedServiceIDs
+    }
+
+    nonisolated static func shouldRemapBrightness(alwaysUsesCustomOSD: Bool, hasExternalDisplay: Bool) -> Bool {
+        alwaysUsesCustomOSD || hasExternalDisplay
     }
 
     func stop() {
@@ -193,6 +235,7 @@ final class KeyboardController {
             try? setUserKeyMapping(item.originalMapping, matching: item.product)
         }
         remappedServices.removeAll()
+        mappedServiceIDs = []
         groups = []
     }
 
@@ -212,9 +255,45 @@ final class KeyboardController {
         }
     }
 
-    private func installMappings(for actions: [KeyboardMediaKey]) throws {
+    private func installServiceObserversIfNeeded() {
+        guard !didInstallServiceObservers, let port = IONotificationPortCreate(kIOMainPortDefault) else { return }
+        didInstallServiceObservers = true
+        hidNotificationPort = port
+
+        let source = IONotificationPortGetRunLoopSource(port).takeRetainedValue()
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, CFRunLoopMode.defaultMode)
+
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        observeServiceChanges(notification: kIOFirstMatchNotification, iterator: &addedServicesIterator, port: port, context: context)
+        observeServiceChanges(notification: kIOTerminatedNotification, iterator: &removedServicesIterator, port: port, context: context)
+    }
+
+    private func observeServiceChanges(notification: String, iterator: inout io_iterator_t, port: IONotificationPortRef, context: UnsafeMutableRawPointer) {
+        let status = IOServiceAddMatchingNotification(
+            port,
+            notification,
+            IOServiceMatching("IOHIDEventService"),
+            Self.serviceChangedCallback,
+            context,
+            &iterator
+        )
+        guard status == kIOReturnSuccess else { return }
+        Self.serviceChangedCallback(context, iterator)
+    }
+
+    private func scheduleServiceUpdate() {
+        pendingServiceUpdate?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.pendingServiceUpdate = nil
+            self?.update()
+        }
+        pendingServiceUpdate = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.serviceUpdateDelay, execute: work)
+    }
+
+    private func mappingServices() -> [MappingService] {
         let system = IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)
-        guard let serviceList = IOHIDEventSystemClientCopyServices(system) else { return }
+        guard let serviceList = IOHIDEventSystemClientCopyServices(system) else { return [] }
 
         let allServices = (0 ..< CFArrayGetCount(serviceList)).map {
             unsafeBitCast(CFArrayGetValueAtIndex(serviceList, $0), to: IOHIDServiceClient.self)
@@ -224,27 +303,39 @@ final class KeyboardController {
             return IOHIDServiceClientCopyProperty(service, "Product" as CFString) as? String
         })
 
+        return allServices.compactMap { service in
+            let product = IOHIDServiceClientCopyProperty(service, "Product" as CFString) as? String ?? ""
+            let isKeyboard = IOHIDServiceClientConformsTo(service, UInt32(kHIDPage_GenericDesktop), UInt32(kHIDUsage_GD_Keyboard)) != 0
+            guard isKeyboard || keyboardProducts.contains(product) else { return nil }
+
+            let registryID = (IOHIDServiceClientGetRegistryID(service) as? NSNumber)?.uint64Value ?? 0
+            let original = IOHIDServiceClientCopyProperty(service, kIOHIDUserKeyUsageMapKey as CFString)
+            let currentMapping = original as? [MappingEntry] ?? []
+            return MappingService(registryID: registryID, product: product, currentMapping: currentMapping)
+        }
+    }
+
+    private func installMappings(for actions: [KeyboardMediaKey], services: [MappingService]) throws {
         let entries = mappingEntries(for: actions)
         guard !entries.isEmpty else { return }
 
-        for service in allServices {
-            let product = IOHIDServiceClientCopyProperty(service, "Product" as CFString) as? String ?? ""
-            let isKeyboard = IOHIDServiceClientConformsTo(service, UInt32(kHIDPage_GenericDesktop), UInt32(kHIDUsage_GD_Keyboard)) != 0
-            guard isKeyboard || keyboardProducts.contains(product) else { continue }
+        remappedServices.removeAll { item in
+            !services.contains { $0.registryID == item.registryID }
+        }
 
-            let original = IOHIDServiceClientCopyProperty(service, kIOHIDUserKeyUsageMapKey as CFString)
-            let current = original as? [MappingEntry] ?? []
+        for item in services {
             let sourceKey = kIOHIDKeyboardModifierMappingSrcKey as String
             let managedSources = Self.managedSources
-            var mapping = current.filter { entry in
+            var mapping = item.currentMapping.filter { entry in
                 guard let source = entry[sourceKey] as? NSNumber else { return true }
                 return !managedSources.contains(source.uint64Value)
             }
             let originalMapping = mapping
             mapping.append(contentsOf: entries)
 
-            try setUserKeyMapping(mapping, matching: product)
-            remappedServices.append(RemappedService(product: product, originalMapping: originalMapping))
+            try setUserKeyMapping(mapping, matching: item.product)
+            remappedServices.removeAll { $0.registryID == item.registryID }
+            remappedServices.append(RemappedService(registryID: item.registryID, product: item.product, originalMapping: originalMapping))
         }
     }
 
