@@ -10,7 +10,10 @@
 - Animations now respect the system Reduce Motion setting
 - Charts use the selected system accent color, falling back to built-in colors when Multicolor is selected
 - Added efficiency-core temperature sensor support for M3, M4, and M6
-- Macos 27.3 full support
+- Draggable OSD with hover support, set-level brightness and volume changes
+- New snow weather condition and effect fallback for drawn spinner styles
+- Dynamic keyboard remapping: HID services are tracked as they connect and disconnect, brightness keys are only intercepted with an external display online
+- macOS 27.3 full support
 
 ## 6.2
 - Add settings for fine change volume and brightnes
