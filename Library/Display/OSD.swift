@@ -197,7 +197,6 @@ final class OSDWindow: NSPanel {
             return
         }
 
-        hostingView.layoutSubtreeIfNeeded()
         setFrame(target.offsetBy(dx: 0, dy: 12), display: false)
         alphaValue = 0.0
         orderFrontRegardless()
