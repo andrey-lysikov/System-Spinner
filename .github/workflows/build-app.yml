@@ -1,0 +1,44 @@
+name: Build app from main
+
+# Builds the app from the current main and attaches it to the run as a zip; nothing is published.
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: xcode-27
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+
+      - name: Build and export the app
+        run: |
+          xcodebuild -project "System Spinner.xcodeproj" \
+                     -scheme "System Spinner" \
+                     -configuration Release \
+                     -destination 'platform=macOS,arch=arm64' \
+                     -archivePath "build/System Spinner.xcarchive" \
+                     CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= \
+                     archive
+
+          xcodebuild -exportArchive \
+                     -archivePath "build/System Spinner.xcarchive" \
+                     -exportPath build \
+                     -exportOptionsPlist ExportOptions.plist
+
+      - name: Pack the app
+        id: pack
+        run: |
+          version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' build/System\ Spinner.app/Contents/Info.plist)
+          name="System-Spinner-$version-$(git rev-parse --short HEAD)"
+          # ditto, not zip: it keeps the bundle's symlinks, permissions and extended attributes intact.
+          ditto -c -k --keepParent build/System\ Spinner.app "$name.zip"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: ${{ steps.pack.outputs.name }}
+          path: ${{ steps.pack.outputs.name }}.zip
+          if-no-files-found: error
