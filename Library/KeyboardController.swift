@@ -293,25 +293,27 @@ final class KeyboardController {
 
     private func mappingServices() -> [MappingService] {
         let system = IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)
-        guard let serviceList = IOHIDEventSystemClientCopyServices(system) else { return [] }
+        return withExtendedLifetime(system) {
+            guard let serviceList = IOHIDEventSystemClientCopyServices(system) else { return [] }
 
-        let allServices = (0 ..< CFArrayGetCount(serviceList)).map {
-            unsafeBitCast(CFArrayGetValueAtIndex(serviceList, $0), to: IOHIDServiceClient.self)
-        }
-        let keyboardProducts = Set(allServices.compactMap { service -> String? in
-            guard IOHIDServiceClientConformsTo(service, UInt32(kHIDPage_GenericDesktop), UInt32(kHIDUsage_GD_Keyboard)) != 0 else { return nil }
-            return IOHIDServiceClientCopyProperty(service, "Product" as CFString) as? String
-        })
+            let allServices = (0 ..< CFArrayGetCount(serviceList)).map {
+                unsafeBitCast(CFArrayGetValueAtIndex(serviceList, $0), to: IOHIDServiceClient.self)
+            }
+            let keyboardProducts = Set(allServices.compactMap { service -> String? in
+                guard IOHIDServiceClientConformsTo(service, UInt32(kHIDPage_GenericDesktop), UInt32(kHIDUsage_GD_Keyboard)) != 0 else { return nil }
+                return IOHIDServiceClientCopyProperty(service, "Product" as CFString) as? String
+            })
 
-        return allServices.compactMap { service in
-            let product = IOHIDServiceClientCopyProperty(service, "Product" as CFString) as? String ?? ""
-            let isKeyboard = IOHIDServiceClientConformsTo(service, UInt32(kHIDPage_GenericDesktop), UInt32(kHIDUsage_GD_Keyboard)) != 0
-            guard isKeyboard || keyboardProducts.contains(product) else { return nil }
+            return allServices.compactMap { service in
+                let product = IOHIDServiceClientCopyProperty(service, "Product" as CFString) as? String ?? ""
+                let isKeyboard = IOHIDServiceClientConformsTo(service, UInt32(kHIDPage_GenericDesktop), UInt32(kHIDUsage_GD_Keyboard)) != 0
+                guard isKeyboard || keyboardProducts.contains(product) else { return nil }
 
-            let registryID = (IOHIDServiceClientGetRegistryID(service) as? NSNumber)?.uint64Value ?? 0
-            let original = IOHIDServiceClientCopyProperty(service, kIOHIDUserKeyUsageMapKey as CFString)
-            let currentMapping = original as? [MappingEntry] ?? []
-            return MappingService(registryID: registryID, product: product, currentMapping: currentMapping)
+                let registryID = (IOHIDServiceClientGetRegistryID(service) as? NSNumber)?.uint64Value ?? 0
+                let original = IOHIDServiceClientCopyProperty(service, kIOHIDUserKeyUsageMapKey as CFString)
+                let currentMapping = original as? [MappingEntry] ?? []
+                return MappingService(registryID: registryID, product: product, currentMapping: currentMapping)
+            }
         }
     }
 
