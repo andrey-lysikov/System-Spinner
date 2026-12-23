@@ -1,0 +1,1024 @@
+//  Copyright © AndreyLysikov
+//  SPDX-License-Identifier: Apache-2.0
+
+import AppKit
+import Foundation
+import Observation
+import UserNotifications
+
+struct SpotlightIntentCard: Identifiable {
+    let id: String
+    let intent: SpotlightIntent
+    var title: String
+    var amount: String
+    var result: String
+    var detail: String
+    var systemImage: String
+    var isLoading: Bool = false
+    var copyValue: String?
+}
+
+enum SpotlightPanelItem: Identifiable {
+    case application(SpotlightApplication)
+    case command(SpotlightCommandInvocation)
+    case intent(SpotlightIntentCard)
+    case result(SpotlightResult)
+
+    var id: String {
+        switch self {
+        case .application(let app): "application:\(app.url.path)"
+        case .command(let invocation): "command:\(invocation.input)"
+        case .intent(let card): card.id
+        case .result(let result): "result:\(result.kind.rawValue):\(result.id)"
+        }
+    }
+
+    var preview: SpotlightPreview? {
+        if case .result(let result) = self { return result.preview }
+        return nil
+    }
+}
+
+@MainActor
+@Observable
+final class SpotlightViewModel {
+    let applicationIndex: SpotlightApplicationIndex
+    let commandIndex: SpotlightCommandIndex
+    @ObservationIgnored private let coordinator: SpotlightSearchCoordinator
+    @ObservationIgnored private let preferences = Preferences.shared
+
+    var input = "" {
+        didSet {
+            guard input != oldValue else { return }
+            inputDidChange()
+        }
+    }
+    private(set) var items: [SpotlightPanelItem] = []
+    private(set) var selectedID: String?
+    private(set) var hasExplicitSelection = false
+    var completion = ""
+    private(set) var focusToken = 0
+    private(set) var isSearching = false
+    var heightLimit: CGFloat = SpotlightPanelPlacement.defaultMaxHeight
+    var panelHeight: CGFloat = 0
+    private(set) var searchErrors: [String] = []
+    private(set) var statusMessage: String?
+    private(set) var statusIsError = false
+    private(set) var copiedCardID: String?
+    private(set) var commandRun: SpotlightCommandRun?
+
+    @ObservationIgnored var onRequestHide: ((Bool) -> Void)?
+    @ObservationIgnored var onRequestShow: (() -> Void)?
+    @ObservationIgnored var onTogglePreview: (() -> Void)?
+    @ObservationIgnored var onPreviewKey: (() -> Bool)?
+    @ObservationIgnored var onEscape: (() -> Void)?
+    @ObservationIgnored var onSelectionPreviewChanged: ((SpotlightPreview?) -> Void)?
+
+    @ObservationIgnored private var searchTask: Task<Void, Never>?
+    @ObservationIgnored private var rateTask: Task<Void, Never>?
+    @ObservationIgnored private var weatherTask: Task<Void, Never>?
+    @ObservationIgnored private var webTask: Task<Void, Never>?
+    @ObservationIgnored private var feedbackTask: Task<Void, Never>?
+    @ObservationIgnored private var actionTask: Task<Void, Never>?
+    @ObservationIgnored private var generation: UInt64 = 0
+    @ObservationIgnored private var completionReplacement: String?
+    @ObservationIgnored private var actionInFlight = false
+    @ObservationIgnored private var instantActionLocked = false
+    @ObservationIgnored private var lastCompletedCreationKey: String?
+    @ObservationIgnored private var commandProcess: SpotlightCommandProcess?
+    @ObservationIgnored private var commandSanitizer = SpotlightOutputSanitizer()
+    @ObservationIgnored private var isStarted = false
+
+    init(
+        applicationIndex: SpotlightApplicationIndex = SpotlightApplicationIndex(),
+        commandIndex: SpotlightCommandIndex = SpotlightCommandIndex(),
+        coordinator: SpotlightSearchCoordinator = SpotlightSearchCoordinator()
+    ) {
+        self.applicationIndex = applicationIndex
+        self.commandIndex = commandIndex
+        self.coordinator = coordinator
+    }
+
+    isolated deinit {
+        searchTask?.cancel()
+        rateTask?.cancel()
+        weatherTask?.cancel()
+        webTask?.cancel()
+        feedbackTask?.cancel()
+        commandProcess?.terminate()
+    }
+
+    var selectedItem: SpotlightPanelItem? {
+        guard let selectedID else { return nil }
+        return items.first(where: { $0.id == selectedID })
+    }
+
+    var selectedPreview: SpotlightPreview? { selectedItem?.preview }
+    var showsActivity: Bool { isSearching || actionInFlight }
+    var isInputLocked: Bool { commandRun?.isRunning == true }
+
+    var copyableCard: SpotlightIntentCard? {
+        guard case .intent(let card) = selectedItem, card.copyValue != nil else { return nil }
+        return card
+    }
+
+    func start() {
+        guard !isStarted else { return }
+        isStarted = true
+        if preferences.spotlightApplicationsEnabled { applicationIndex.refresh() }
+        if preferences.spotlightCommandsEnabled { commandIndex.refresh() }
+    }
+
+    func stop() {
+        searchTask?.cancel()
+        rateTask?.cancel()
+        weatherTask?.cancel()
+        webTask?.cancel()
+        feedbackTask?.cancel()
+        actionTask?.cancel()
+        searchTask = nil
+        rateTask = nil
+        weatherTask = nil
+        webTask = nil
+        feedbackTask = nil
+        actionTask = nil
+        actionInFlight = false
+        instantActionLocked = false
+        generation &+= 1
+        commandProcess?.terminate()
+        commandProcess = nil
+        commandRun = nil
+        items = []
+        selectedID = nil
+        hasExplicitSelection = false
+        onSelectionPreviewChanged?(nil)
+        input = ""
+        isStarted = false
+    }
+
+    func panelDidShow() {
+        start()
+        statusMessage = nil
+        statusIsError = false
+        if preferences.spotlightApplicationsEnabled, applicationIndex.applications.isEmpty {
+            applicationIndex.refresh()
+        }
+        if preferences.spotlightCommandsEnabled, commandIndex.searchPath.isEmpty {
+            commandIndex.refresh()
+        }
+        focusToken += 1
+        inputDidChange()
+    }
+
+    func panelDidHide() {
+        searchTask?.cancel()
+        searchTask = nil
+        rateTask?.cancel()
+        weatherTask?.cancel()
+        webTask?.cancel()
+        rateTask = nil
+        generation &+= 1
+        isSearching = false
+        panelHeight = 0
+        if commandRun?.isRunning == false {
+            commandRun = nil
+            commandProcess = nil
+        }
+    }
+
+    func requestFocus() {
+        focusToken += 1
+    }
+
+    func requestClose() {
+        onEscape?()
+    }
+
+    func handlePreviewKey() -> Bool {
+        onPreviewKey?() ?? false
+    }
+
+    func togglePreview() {
+        onTogglePreview?()
+    }
+
+    func select(id: String) {
+        guard items.contains(where: { $0.id == id }) else { return }
+        hasExplicitSelection = true
+        selectedID = id
+        onSelectionPreviewChanged?(selectedPreview)
+    }
+
+    func moveSelection(by delta: Int) {
+        let next = SpotlightPanelPlacement.nextSelection(current: selectedID, delta: delta, ids: items.map(\.id))
+        hasExplicitSelection = true
+        guard next != selectedID || selectedID == nil else { return }
+        selectedID = next
+        onSelectionPreviewChanged?(selectedPreview)
+    }
+
+    func acceptCompletion() {
+        guard !completion.isEmpty else { return }
+        let replacement = completionReplacement ?? input + completion
+        completion = ""
+        completionReplacement = nil
+        input = replacement
+    }
+
+    private func updateItems(_ newItems: [SpotlightPanelItem]) {
+        items = newItems
+        selectedID = SpotlightPanelPlacement.resolvedSelection(current: selectedID, ids: newItems.map(\.id))
+        onSelectionPreviewChanged?(selectedPreview)
+    }
+
+    private func inputDidChange() {
+        searchTask?.cancel()
+        searchTask = nil
+        rateTask?.cancel()
+        weatherTask?.cancel()
+        webTask?.cancel()
+        rateTask = nil
+        feedbackTask?.cancel()
+        feedbackTask = nil
+        generation &+= 1
+        hasExplicitSelection = false
+        completion = ""
+        completionReplacement = nil
+        searchErrors = []
+        statusMessage = nil
+        statusIsError = false
+        copiedCardID = nil
+        isSearching = false
+        lastCompletedCreationKey = nil
+
+        if commandRun?.isRunning == true {
+            updateItems([])
+            return
+        }
+
+        let query = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else {
+            updateItems([])
+            return
+        }
+
+        let features = interpreterFeatures()
+        let intent = SpotlightInterpreter.interpret(query, features: features)
+            startModelInput(query: query, localIntent: intent)
+            return
+        }
+
+        if let intent {
+            switch intent {
+            case .application(let applicationQuery):
+                if preferences.spotlightApplicationsEnabled {
+                    let matches = applicationMatches(for: applicationQuery, limit: 8)
+                    if !matches.isEmpty {
+                        updateCompletion(for: matches[0], query: applicationQuery)
+                        updateItems(matches.map { .application($0) })
+                        return
+                    }
+                }
+            case .fileSearch(let fileQuery):
+                startSearch(query: fileQuery, leadingItems: [])
+                return
+            default:
+                if let card = makeIntentCard(for: intent) {
+                    updateItems([.intent(card)])
+                    startAsyncIntent(intent, cardID: card.id)
+                    return
+                }
+            }
+        }
+
+        let command: SpotlightCommandInvocation? = preferences.spotlightCommandsEnabled ? commandIndex.match(query) : nil
+        var leading: [SpotlightPanelItem] = []
+        if let command { leading.append(.command(command)) }
+        if preferences.spotlightApplicationsEnabled {
+            let matches = applicationMatches(for: query, limit: 5)
+            if let best = matches.first, command == nil {
+                updateCompletion(for: best, query: query)
+            }
+            leading.append(contentsOf: matches.map { .application($0) })
+        }
+        startSearch(query: query, leadingItems: leading)
+    }
+
+    private func interpreterFeatures() -> SpotlightInterpreter.Features {
+        var features = SpotlightInterpreter.Features()
+        features.applications = preferences.spotlightApplicationsEnabled
+        features.calculator = preferences.spotlightCalculatorEnabled
+        features.converters = preferences.spotlightConvertersEnabled
+        features.time = preferences.spotlightTimeEnabled
+        features.weather = preferences.spotlightWeatherEnabled
+        features.webSearch = preferences.spotlightWebSearchEnabled
+        features.files = preferences.spotlightFilesEnabled
+        features.actions = preferences.spotlightActionsEnabled
+        return features
+    }
+
+    private func applicationMatches(for query: String, limit: Int) -> [SpotlightApplication] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        var result: [SpotlightApplication] = []
+        var seen = Set<String>()
+        if let best = applicationIndex.match(trimmed)?.application {
+            result.append(best)
+            seen.insert(best.url.path)
+        }
+        let foldedQuery = fold(trimmed)
+        let candidates = applicationIndex.applications.filter { app in
+            !seen.contains(app.url.path) && fold(app.name).contains(foldedQuery)
+        }.sorted { lhs, rhs in
+            let l = fold(lhs.name).hasPrefix(foldedQuery)
+            let r = fold(rhs.name).hasPrefix(foldedQuery)
+            return l != r ? l : lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+        }
+        for app in candidates where result.count < limit {
+            result.append(app)
+            seen.insert(app.url.path)
+        }
+        return result
+    }
+
+    private func updateCompletion(for app: SpotlightApplication, query: String) {
+        let foldedName = fold(app.name)
+        let foldedQuery = fold(query)
+        guard foldedName.hasPrefix(foldedQuery), app.name.count >= query.count else { return }
+        let suffix = String(app.name.dropFirst(query.count))
+        guard !suffix.isEmpty else { return }
+        completion = suffix
+        completionReplacement = app.name
+    }
+
+    private func fold(_ value: String) -> String {
+        value.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+            .replacingOccurrences(of: "ё", with: "е").lowercased()
+    }
+
+    private func startSearch(query: String, leadingItems: [SpotlightPanelItem]) {
+        updateItems(leadingItems)
+        isSearching = true
+        let token = generation
+        searchTask = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(450))
+            } catch {
+                return
+            }
+            guard let self, !Task.isCancelled, self.generation == token else { return }
+            await self.performSearch(query: query, leadingItems: leadingItems)
+        }
+    }
+
+
+    private func performSearch(query: String, leadingItems: [SpotlightPanelItem]) async {
+        let batch = await coordinator.search(query: query)
+        guard !Task.isCancelled, commandRun == nil else { return }
+        isSearching = false
+        searchErrors = batch.errors
+        var seen = Set<String>()
+        var results: [SpotlightPanelItem] = []
+        for result in batch.results {
+            let item = SpotlightPanelItem.result(result)
+            if seen.insert(item.id).inserted { results.append(item) }
+        }
+        updateItems(leadingItems + results)
+    }
+
+    // Local intents
+
+    private func makeIntentCard(for intent: SpotlightIntent) -> SpotlightIntentCard? {
+        switch intent {
+        case .calculation(let expression, let value):
+            return SpotlightIntentCard(
+                id: "intent-calculation", intent: intent, title: localizedString("Calculator"),
+                amount: expression, result: value, detail: "",
+                systemImage: "equal.circle", copyValue: value)
+        case .conversion(let amount, let from, let to):
+            let source = Self.spotlightNumber(amount) + " " + from
+            return SpotlightIntentCard(
+                id: "intent-conversion", intent: intent, title: localizedString("Currency conversion"),
+                amount: source, result: localizedString("Converting…"),
+                detail: String(format: localizedString("Getting exchange rates to %@…"), to),
+                systemImage: "arrow.left.arrow.right.circle", isLoading: true)
+        case .unitConversion(let amount, let from, let to, let value):
+            let source = Self.spotlightUnitNumber(amount) + " " + from
+            let result = Self.spotlightUnitNumber(value) + " " + to
+            return SpotlightIntentCard(
+                id: "intent-unit", intent: intent, title: localizedString("Unit conversion"),
+                amount: source, result: result, detail: "",
+                systemImage: "ruler", copyValue: result)
+        case .worldClock(let zone):
+            let value = Self.worldClockString(zone: zone)
+            return SpotlightIntentCard(
+                id: "intent-world-clock", intent: intent, title: localizedString("Time"),
+                amount: String(format: localizedString("Time in %@"), zone), result: value,
+                detail: "", systemImage: "clock", copyValue: value)
+        case .dateAnswer(let answer):
+            return SpotlightIntentCard(
+                id: "intent-date", intent: intent, title: localizedString("Date and time"),
+                amount: localizedString("Answer"), result: answer,
+                detail: "", systemImage: "calendar", copyValue: answer)
+        case .weather(let location, let date):
+            let day = Calendar.current.isDateInToday(date)
+                ? "" : date.formatted(date: .abbreviated, time: .omitted)
+            return SpotlightIntentCard(
+                id: "intent-weather", intent: intent, title: localizedString("Weather"),
+                amount: location ?? localizedString("Current location"), result: "…",
+                detail: day, systemImage: "cloud.sun")
+        case .webSearch(let query):
+            return SpotlightIntentCard(
+                id: "intent-web-search", intent: intent, title: localizedString("Web search"),
+                amount: query, result: "…", detail: "", systemImage: "globe")
+        case .timer(let minutes):
+            let duration = formatMinutes(minutes)
+            return SpotlightIntentCard(
+                id: "intent-timer", intent: intent, title: localizedString("Timer"),
+                amount: duration, result: String(format: localizedString("Start a %@ timer"), duration),
+                detail: localizedString("Notification when it ends"),
+                systemImage: "timer")
+        case .fileSearch:
+            return nil
+        case .openWebsite(let url):
+            return SpotlightIntentCard(
+                id: "intent-website", intent: intent, title: localizedString("Website"),
+                amount: localizedString("Open in browser"), result: url,
+                detail: "", systemImage: "globe")
+        case .openSystemSettings(let target):
+            return SpotlightIntentCard(
+                id: "intent-settings", intent: intent, title: localizedString("System Settings"),
+                amount: localizedString("Open settings"), result: target.isEmpty ? localizedString("System Settings") : target,
+                detail: "", systemImage: "gearshape")
+        case .copyText(let payload):
+            let preview = payload.count > 120 ? String(payload.prefix(120)) + "…" : payload
+            return SpotlightIntentCard(
+                id: "intent-copy", intent: intent, title: localizedString("Copy"),
+                amount: localizedString("Text"), result: preview,
+                detail: "",
+                systemImage: "doc.on.doc", copyValue: payload)
+        case .note(let title, let text):
+            let detail = text
+            return SpotlightIntentCard(
+                id: "intent-note", intent: intent, title: localizedString("Note"),
+                amount: localizedString("New note"), result: title, detail: detail,
+                systemImage: "note.text")
+        case .event(let title, let start, let end, let isAllDay):
+            let interval = isAllDay
+                ? start.formatted(date: .long, time: .omitted)
+                : String(format: "%@ – %@", start.formatted(date: .abbreviated, time: .shortened), end.formatted(date: .abbreviated, time: .shortened))
+            return SpotlightIntentCard(
+                id: "intent-event", intent: intent, title: localizedString("Calendar event"),
+                amount: localizedString("New event"), result: title,
+                detail: interval,
+                systemImage: "calendar.badge.plus")
+        case .calendarEvent(let title, let start, let end, let isAllDay, let calendarName):
+            let interval = isAllDay
+                ? start.formatted(date: .long, time: .omitted)
+                : String(format: "%@ – %@", start.formatted(date: .abbreviated, time: .shortened), end.formatted(date: .abbreviated, time: .shortened))
+            return SpotlightIntentCard(
+                id: "intent-event", intent: intent, title: localizedString("Calendar event"),
+                amount: localizedString("New event"), result: title,
+                detail: "\(interval) · \(calendarName)",
+                systemImage: "calendar.badge.plus")
+        case .reminder(let title, let due):
+            let dueText = due.map { String(format: localizedString("Due %@"), $0.formatted(date: .abbreviated, time: .shortened)) }
+                ?? localizedString("No due date")
+            return SpotlightIntentCard(
+                id: "intent-reminder", intent: intent, title: localizedString("Reminder"),
+                amount: localizedString("New reminder"), result: title,
+                detail: dueText,
+                systemImage: "checklist")
+        case .systemCommand(let command):
+            return SpotlightIntentCard(
+                id: "intent-system-command", intent: intent, title: localizedString("System"),
+                amount: localizedString("System command"), result: Self.systemCommandLabel(command),
+                detail: "", systemImage: "switch.2")
+        case .application(let query):
+            return SpotlightIntentCard(
+                id: "intent-application", intent: intent, title: localizedString("Application"),
+                amount: localizedString("Application"), result: query,
+                detail: "", systemImage: "app")
+        }
+    }
+
+    @discardableResult
+    private func startAsyncIntent(_ intent: SpotlightIntent, cardID: String) -> Bool {
+        switch intent {
+        case .conversion(let amount, let from, let to):
+            startRateConversion(cardID: cardID, amount: amount, from: from, to: to)
+            return true
+        case .weather(let location, let date):
+            startWeather(cardID: cardID, location: location, date: date)
+            return true
+        case .webSearch(let query):
+            startWebSearch(query)
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func startWeather(cardID: String, location: String?, date: Date) {
+        isSearching = true
+        let token = generation
+        weatherTask = Task { [weak self] in
+            do {
+                let forecast = try await SpotlightWeatherService.shared.forecast(location: location, date: date)
+                guard let self, !Task.isCancelled, self.generation == token else { return }
+                guard let index = self.items.firstIndex(where: { $0.id == cardID }),
+                    case .intent(var card) = self.items[index]
+                else {
+                    self.isSearching = false
+                    self.weatherTask = nil
+                    return
+                }
+                card.result = forecast.temperatureText
+                card.amount = forecast.place
+                card.detail = forecast.detail
+                card.systemImage = forecast.systemImage
+                card.copyValue = forecast.copyText
+                self.items[index] = .intent(card)
+                self.isSearching = false
+                self.weatherTask = nil
+            } catch {
+                guard let self, !Task.isCancelled, self.generation == token else { return }
+                self.isSearching = false
+                self.weatherTask = nil
+                self.updateItems([])
+                self.statusIsError = true
+                self.statusMessage = error.localizedDescription
+                NotificationService.shared.send(
+                    title: localizedString("Weather unavailable"), body: error.localizedDescription
+                )
+            }
+        }
+    }
+
+    private func startWebSearch(_ query: String) {
+        isSearching = true
+        let token = generation
+        webTask = Task { [weak self] in
+            do {
+                let results = try await SpotlightWebSearchService.shared.search(query: query)
+                guard let self, !Task.isCancelled, self.generation == token else { return }
+                self.isSearching = false
+                self.webTask = nil
+                self.updateItems(results.map { .result($0) })
+            } catch {
+                guard let self, !Task.isCancelled, self.generation == token else { return }
+                self.isSearching = false
+                self.webTask = nil
+                self.updateItems([])
+                self.statusIsError = true
+                self.statusMessage = error.localizedDescription
+                NotificationService.shared.send(
+                    title: localizedString("Web search unavailable"), body: error.localizedDescription
+                )
+            }
+        }
+    }
+
+    private func startRateConversion(cardID: String, amount: Double, from: String, to: String) {
+        let token = generation
+        rateTask = Task { [weak self] in
+            let converted = await SpotlightRates.shared.convert(amount: amount, from: from, to: to)
+            guard let self, !Task.isCancelled, self.generation == token else { return }
+            guard let index = self.items.firstIndex(where: { $0.id == cardID }),
+                case .intent(var card) = self.items[index]
+            else { return }
+            card.isLoading = false
+            if let converted {
+                let value = Self.spotlightNumber(converted.value) + " " + to
+                card.result = value
+                card.copyValue = value
+                card.detail = String(format: localizedString("Rate as of %@"), converted.date)
+            } else {
+                card.result = localizedString("Rates unavailable")
+                card.detail = localizedString("Check the connection and try again.")
+                card.copyValue = nil
+            }
+            self.items[index] = .intent(card)
+        }
+    }
+
+    private static func worldClockString(zone: String) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = .current
+        formatter.timeZone = TimeZone(identifier: zone)
+        formatter.dateStyle = .none
+        formatter.timeStyle = .short
+        return formatter.string(from: .now)
+    }
+
+    private func formatMinutes(_ minutes: Double) -> String {
+        let number = minutes == minutes.rounded()
+            ? String(Int(minutes))
+            : String(format: "%.1f", minutes)
+        return String(format: localizedString("%@ min"), number)
+    }
+
+    private static func spotlightNumber(_ value: Double) -> String {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.locale = .current
+        formatter.maximumFractionDigits = 2
+        formatter.minimumFractionDigits = 2
+        return formatter.string(from: NSNumber(value: value)) ?? String(value)
+    }
+
+    private static func spotlightUnitNumber(_ value: Double) -> String {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.locale = .current
+        formatter.maximumFractionDigits = 6
+        return formatter.string(from: NSNumber(value: value)) ?? String(value)
+    }
+
+    private static func systemCommandLabel(_ command: String) -> String {
+        switch command {
+        case "shutdown": localizedString("Shut down")
+        case "restart": localizedString("Restart")
+        case "sleep": localizedString("Sleep")
+        case "lock": localizedString("Lock screen")
+        case "mute": localizedString("Mute")
+        case "volume:up": localizedString("Volume up")
+        case "volume:down": localizedString("Volume down")
+        case let value where value.hasPrefix("volume:"):
+            String(format: localizedString("Volume %@"), String(value.dropFirst(7)))
+        default: command
+        }
+    }
+
+    // Actions
+
+    func performSelected(revealInFinder: Bool = false) {
+        if commandRun?.isRunning == false, input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            dismissCommandRun()
+            return
+        }
+        guard let item = selectedItem else { return }
+        perform(item, revealInFinder: revealInFinder)
+    }
+
+    private func perform(_ item: SpotlightPanelItem, revealInFinder: Bool) {
+        guard !actionInFlight else { return }
+        switch item {
+        case .application(let app):
+            launchApplication(app)
+        case .command(let invocation):
+            runCommand(invocation)
+        case .result(let result):
+            openResult(result, revealInFinder: revealInFinder)
+        case .intent(let card):
+            performIntent(card)
+        }
+    }
+
+    private func launchApplication(_ app: SpotlightApplication) {
+        actionInFlight = true
+        onRequestHide?(false)
+        applicationIndex.launch(app) { [weak self] success in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.actionInFlight = false
+                if success {
+                    self.input = ""
+                } else {
+                    self.statusIsError = true
+                    self.statusMessage = localizedString("The application could not be opened.")
+                    self.onRequestShow?()
+                }
+            }
+        }
+    }
+
+    private func openResult(_ result: SpotlightResult, revealInFinder: Bool) {
+        if revealInFinder, result.kind == .file, let fileURL = result.url {
+            NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+            onRequestHide?(false)
+            return
+        }
+        guard let target = result.actionURL ?? result.url else {
+            if result.preview != nil {
+                togglePreview()
+            }
+            return
+        }
+        lockInstantAction()
+        if NSWorkspace.shared.open(target) {
+            input = ""
+            onRequestHide?(false)
+        } else {
+            statusIsError = true
+            statusMessage = localizedString("The item could not be opened.")
+        }
+    }
+
+    private func performIntent(_ card: SpotlightIntentCard) {
+        switch card.intent {
+        case .calculation(_, let value):
+            copyText(value, cardID: card.id)
+        case .conversion:
+            if let copyValue = card.copyValue { copyText(copyValue, cardID: card.id) }
+        case .unitConversion:
+            if let copyValue = card.copyValue { copyText(copyValue, cardID: card.id) }
+        case .worldClock, .dateAnswer:
+            if let copyValue = card.copyValue { copyText(copyValue, cardID: card.id) }
+        case .weather:
+            if let copyValue = card.copyValue { copyText(copyValue, cardID: card.id) }
+        case .webSearch:
+            break
+        case .copyText(let payload):
+            copyText(payload, cardID: card.id)
+        case .timer(let minutes):
+            let key = "timer:\(minutes)"
+            guard lastCompletedCreationKey != key else { return }
+            startTimer(minutes: minutes, key: key)
+        case .note(let title, let text):
+            runCreation {
+                try await SpotlightPersonalActions.createNote(title: title, text: text)
+            }
+        case .event(let title, let start, let end, let isAllDay):
+            runCreation {
+                try await SpotlightPersonalActions.createEvent(title: title, start: start, end: end, isAllDay: isAllDay)
+            }
+        case .calendarEvent(let title, let start, let end, let isAllDay, let calendarName):
+            runCreation {
+                try await SpotlightPersonalActions.createEvent(
+                    title: title, start: start, end: end, isAllDay: isAllDay, calendarName: calendarName
+                )
+            }
+        case .reminder(let title, let due):
+            runCreation {
+                try await SpotlightPersonalActions.addReminder(title: title, due: due)
+            }
+        case .openWebsite(let value):
+            guard let url = normalizedWebsiteURL(value) else {
+                statusIsError = true
+                statusMessage = localizedString("The website address is invalid.")
+                return
+            }
+            lockInstantAction()
+            if NSWorkspace.shared.open(url) { onRequestHide?(false) }
+        case .openSystemSettings(let target):
+            let url = URL(string: target).flatMap { $0.scheme != nil ? $0 : nil }
+                ?? URL(string: "x-apple.systempreferences:")
+            if let url {
+                lockInstantAction()
+                if NSWorkspace.shared.open(url) { onRequestHide?(false) }
+            }
+        case .systemCommand(let command):
+            lockInstantAction()
+            runSystemCommand(command)
+            onRequestHide?(false)
+        case .fileSearch(let query):
+            startSearch(query: query, leadingItems: [])
+        case .application(let query):
+            if let app = applicationMatches(for: query, limit: 1).first { launchApplication(app) }
+        }
+    }
+
+    private func copyText(_ value: String, cardID: String) {
+        guard !instantActionLocked else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
+        copiedCardID = cardID
+        statusIsError = false
+        statusMessage = localizedString("Copied")
+        lockInstantAction()
+        feedbackTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard let self, !Task.isCancelled, self.copiedCardID == cardID else { return }
+            self.copiedCardID = nil
+            self.statusMessage = nil
+        }
+    }
+
+    private func lockInstantAction() {
+        instantActionLocked = true
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(350))
+            self?.instantActionLocked = false
+        }
+    }
+
+    private func runCreation(
+        operation: @escaping @MainActor () async throws -> String
+    ) {
+        actionInFlight = true
+        statusMessage = nil
+        actionTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.actionInFlight = false
+                self.actionTask = nil
+            }
+            do {
+                let confirmation = try await operation()
+                guard !Task.isCancelled else { return }
+                self.input = ""
+                NotificationService.shared.send(title: localizedString("Added"), body: confirmation)
+                self.onRequestHide?(true)
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.statusIsError = true
+                self.statusMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func startTimer(minutes: Double, key: String) {
+        actionInFlight = true
+        actionTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.actionInFlight = false
+                self.actionTask = nil
+            }
+            let center = UNUserNotificationCenter.current()
+            do {
+                let allowed = try await center.requestAuthorization(options: [.alert, .sound])
+                guard allowed else {
+                    self.statusIsError = true
+                    self.statusMessage = localizedString("Notifications are off. Allow them in System Settings.")
+                    return
+                }
+                let content = UNMutableNotificationContent()
+                content.title = localizedString("Timer")
+                content.body = localizedString("Timer finished")
+                content.sound = .default
+                let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(minutes * 60, 1), repeats: false)
+                let request = UNNotificationRequest(
+                    identifier: "spotlight-timer-\(UUID().uuidString)", content: content, trigger: trigger)
+                try await center.add(request)
+                guard !Task.isCancelled else { return }
+                self.lastCompletedCreationKey = key
+                self.statusIsError = false
+                self.statusMessage = String(format: localizedString("Timer set for %@"), self.formatMinutes(minutes))
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.statusIsError = true
+                self.statusMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func normalizedWebsiteURL(_ value: String) -> URL? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let candidate = trimmed.contains("://") ? trimmed : "https://" + trimmed
+        guard let url = URL(string: candidate), url.host() != nil else { return nil }
+        return url
+    }
+
+    private func runSystemCommand(_ command: String) {
+        switch command {
+        case "lock":
+            launchExecutable(
+                "/System/Library/CoreServices/Menu Extras/User.menu/Contents/Resources/CGSession",
+                ["-suspend"])
+        case "sleep":
+            launchExecutable("/usr/bin/pmset", ["sleepnow"])
+        case "shutdown", "restart":
+            let script = command == "shutdown"
+                ? "tell application \"System Events\" to shut down"
+                : "tell application \"System Events\" to restart"
+            launchExecutable("/usr/bin/osascript", ["-e", script])
+        case "mute":
+            launchExecutable("/usr/bin/osascript", ["-e", "set volume output muted true"])
+        case "volume:up":
+            launchExecutable(
+                "/usr/bin/osascript",
+                ["-e", "set volume output volume (output volume of (get volume settings) + 10)"])
+        case "volume:down":
+            launchExecutable(
+                "/usr/bin/osascript",
+                ["-e", "set volume output volume (output volume of (get volume settings) - 10)"])
+        case let value where value.hasPrefix("volume:"):
+            if let level = Int(value.dropFirst(7)), (0...100).contains(level) {
+                launchExecutable("/usr/bin/osascript", ["-e", "set volume output volume \(level)"])
+            }
+        default:
+            break
+        }
+    }
+
+    private func launchExecutable(_ path: String, _ arguments: [String]) {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: path)
+        process.arguments = arguments
+        try? process.run()
+    }
+
+    // Commands
+
+    func stopCommandRun() {
+        commandProcess?.terminate()
+    }
+
+    func cancelCurrentAction() {
+        searchTask?.cancel()
+        rateTask?.cancel()
+        weatherTask?.cancel()
+        webTask?.cancel()
+        feedbackTask?.cancel()
+        actionTask?.cancel()
+        if commandRun?.isRunning == true { commandProcess?.terminate() }
+        commandProcess = nil
+        commandRun = nil
+        actionInFlight = false
+        instantActionLocked = false
+        input = ""
+    }
+
+    func dismissCommandRun() {
+        guard commandRun?.isRunning != true else { return }
+        commandRun = nil
+        commandProcess = nil
+    }
+
+    private func runCommand(_ invocation: SpotlightCommandInvocation) {
+        searchTask?.cancel()
+        searchTask = nil
+        rateTask?.cancel()
+        weatherTask?.cancel()
+        webTask?.cancel()
+        generation &+= 1
+        isSearching = false
+        if commandRun?.isRunning == true {
+            updateItems([])
+            return
+        }
+        switch invocation.mode {
+        case .terminal:
+            runInTerminal(invocation.input)
+        case .inline:
+            runInline(invocation)
+        }
+    }
+
+    private func runInTerminal(_ command: String) {
+        actionInFlight = true
+        actionTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.actionInFlight = false
+                self.actionTask = nil
+            }
+            do {
+                try await SpotlightTerminalLauncher.launch(command)
+                self.input = ""
+                self.onRequestHide?(false)
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.statusIsError = true
+                self.statusMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func runInline(_ invocation: SpotlightCommandInvocation) {
+        let binary = invocation.requiresShell ? URL(fileURLWithPath: "/bin/zsh") : invocation.command.url
+        guard let binary else {
+            statusIsError = true
+            statusMessage = localizedString("Terminal could not run the command.")
+            return
+        }
+        let arguments = invocation.requiresShell ? ["-lic", invocation.input] : invocation.arguments
+        var environment = ProcessInfo.processInfo.environment
+        if !commandIndex.searchPath.isEmpty { environment["PATH"] = commandIndex.searchPath }
+        let process = SpotlightCommandProcess(
+            binary: binary,
+            arguments: arguments,
+            environment: environment,
+            directory: FileManager.default.homeDirectoryForCurrentUser
+        )
+        let id = UUID()
+        commandSanitizer = SpotlightOutputSanitizer()
+        commandRun = SpotlightCommandRun(id: id, command: invocation.input)
+        commandProcess = process
+        statusMessage = nil
+        updateItems([])
+        do {
+            try process.start(
+                onOutput: { [weak self] chunk in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.commandRun?.id == id else { return }
+                        self.commandRun?.output = self.commandSanitizer.append(chunk)
+                    }
+                },
+                onFinish: { [weak self] code in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.commandRun?.id == id else { return }
+                        self.commandRun?.status = .finished(code)
+                        self.commandProcess = nil
+                    }
+                }
+            )
+        } catch {
+            commandRun?.status = .failed(error.localizedDescription)
+            commandProcess = nil
+        }
+    }
+}

@@ -57,4 +57,10 @@ struct KeyboardMediaKeyTests {
         #expect(KeyboardController.shouldRemapBrightness(alwaysUsesCustomOSD: false, hasExternalDisplay: true))
         #expect(!KeyboardController.shouldRemapBrightness(alwaysUsesCustomOSD: false, hasExternalDisplay: false))
     }
+
+    @Test("Media key handling rejects the Spotlight hotkey signature")
+    func rejectsSpotlightSignature() {
+        #expect(KeyboardController.isMediaHotKey(signature: 0x5353_4E52))
+        #expect(!KeyboardController.isMediaHotKey(signature: 0x5350_4F54))
+    }
 }

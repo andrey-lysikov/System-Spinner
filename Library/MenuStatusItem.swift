@@ -148,6 +148,58 @@ enum LoginItemService {
     }
 }
 
+private enum CustomSpotlightFeature: Int, CaseIterable {
+    case applications
+    case commands
+    case calculator
+    case converters
+    case time
+    case weather
+    case webSearch
+    case files
+    case contacts
+    case calendar
+    case notes
+    case mail
+    case actions
+
+    var title: String {
+        switch self {
+        case .applications: localizedString("Applications")
+        case .commands: localizedString("Terminal commands")
+        case .calculator: localizedString("Calculator")
+        case .converters: localizedString("Converters")
+        case .time: localizedString("Time and dates")
+        case .weather: localizedString("Weather")
+        case .webSearch: localizedString("Web search")
+        case .files: localizedString("Files")
+        case .contacts: localizedString("Contacts")
+        case .calendar: localizedString("Calendar and Reminders")
+        case .notes: localizedString("Notes")
+        case .mail: localizedString("Mail")
+        case .actions: localizedString("Actions")
+        }
+    }
+
+    var keyPath: ReferenceWritableKeyPath<Preferences, Bool> {
+        switch self {
+        case .applications: \.spotlightApplicationsEnabled
+        case .commands: \.spotlightCommandsEnabled
+        case .calculator: \.spotlightCalculatorEnabled
+        case .converters: \.spotlightConvertersEnabled
+        case .time: \.spotlightTimeEnabled
+        case .weather: \.spotlightWeatherEnabled
+        case .webSearch: \.spotlightWebSearchEnabled
+        case .files: \.spotlightFilesEnabled
+        case .contacts: \.spotlightContactsEnabled
+        case .calendar: \.spotlightCalendarEnabled
+        case .notes: \.spotlightNotesEnabled
+        case .mail: \.spotlightMailEnabled
+        case .actions: \.spotlightActionsEnabled
+        }
+    }
+}
+
 @MainActor
 final class AppMenuController: NSObject {
     weak var delegate: AppMenuControllerDelegate?
@@ -160,6 +212,9 @@ final class AppMenuController: NSObject {
     private var effectItems: [NSMenuItem] = []
     private var rotationItem: NSMenuItem?
     private var backlightItem: NSMenuItem?
+    private var spotlightItem: NSMenuItem?
+    private var spotlightSubmenuItems: [NSMenuItem] = []
+    private var spotlightHotkeyItems: [NSMenuItem] = []
     private var autostartItem: NSMenuItem?
 
     func rebuild() {
@@ -196,6 +251,14 @@ final class AppMenuController: NSObject {
                           state: preferences.alwaysUsesCustomOSD))
 
         menu.addItem(.separator())
+
+        let spotlight = item(localizedString("Spotlight Panel"),
+                             symbol: "magnifyingglass",
+                             action: #selector(toggleCustomSpotlight),
+                             state: preferences.usesCustomSpotlight)
+        spotlight.submenu = customSpotlightSubmenu()
+        menu.addItem(spotlight)
+        spotlightItem = spotlight
 
         let backlight = item(localizedString("Keyboard backlight on F5/F6"),
                              symbol: "keyboard",
@@ -331,6 +394,59 @@ final class AppMenuController: NSObject {
         return submenu
     }
 
+    private func customSpotlightSubmenu() -> NSMenu {
+        let submenu = NSMenu()
+        submenu.autoenablesItems = false
+        var managedItems: [NSMenuItem] = []
+
+        for feature in CustomSpotlightFeature.allCases {
+            let featureItem = item(feature.title,
+                                   symbol: "",
+                                   action: #selector(toggleCustomSpotlightFeature),
+                                   state: preferences[keyPath: feature.keyPath])
+            featureItem.tag = feature.rawValue
+            submenu.addItem(featureItem)
+            managedItems.append(featureItem)
+        }
+
+        }
+        llmItem.submenu = modelMenu
+        submenu.addItem(llmItem)
+        managedItems.append(llmItem)
+
+        submenu.addItem(.separator())
+        var hotkeyItems: [NSMenuItem] = []
+        for choice in SpotlightHotkeyChoice.allCases {
+            let hotkeyItem = item(choice.title,
+                                  symbol: "",
+                                  action: #selector(selectCustomSpotlightHotkey),
+                                  state: KeyboardController.shared.activeSpotlightHotkeyChoice == choice)
+            hotkeyItem.tag = choice == .control ? 0 : 1
+            submenu.addItem(hotkeyItem)
+            managedItems.append(hotkeyItem)
+            hotkeyItems.append(hotkeyItem)
+        }
+        spotlightSubmenuItems = managedItems
+        spotlightHotkeyItems = hotkeyItems
+        refreshCustomSpotlightItems()
+        return submenu
+    }
+
+    private func refreshCustomSpotlightItems() {
+        let enabled = preferences.usesCustomSpotlight
+        spotlightItem?.state = enabled ? .on : .off
+        spotlightSubmenuItems.forEach { $0.isEnabled = enabled }
+        }
+        for feature in CustomSpotlightFeature.allCases {
+            spotlightSubmenuItems.first { $0.tag == feature.rawValue && $0.action == #selector(toggleCustomSpotlightFeature) }?.state =
+                preferences[keyPath: feature.keyPath] ? .on : .off
+        }
+        for item in spotlightHotkeyItems {
+            let choice: SpotlightHotkeyChoice = item.tag == 0 ? .control : .command
+            item.state = KeyboardController.shared.activeSpotlightHotkeyChoice == choice ? .on : .off
+        }
+    }
+
     private func previewImage(for style: SpinnerStyle) -> NSImage? {
         let height: CGFloat = 19
         if style.isDrawn {
@@ -377,6 +493,33 @@ final class AppMenuController: NSObject {
         delegate?.appMenuDidRequestDisplayRefresh(self)
     }
 
+    @objc private func toggleCustomSpotlight(sender: NSMenuItem) {
+        preferences.usesCustomSpotlight.toggle()
+        if preferences.usesCustomSpotlight {
+            SpotlightPanelController.shared.start()
+            KeyboardController.shared.startSpotlightHotkey()
+        } else {
+            KeyboardController.shared.stopSpotlightHotkey()
+            SpotlightPanelController.shared.stop()
+        }
+        refreshCustomSpotlightItems()
+    }
+
+    @objc private func toggleCustomSpotlightFeature(sender: NSMenuItem) {
+        guard let feature = CustomSpotlightFeature(rawValue: sender.tag) else { return }
+        preferences[keyPath: feature.keyPath].toggle()
+        sender.state = preferences[keyPath: feature.keyPath] ? .on : .off
+        SpotlightPanelController.shared.viewModel.panelDidShow()
+    }
+
+
+
+    @objc private func selectCustomSpotlightHotkey(sender: NSMenuItem) {
+        let choice: SpotlightHotkeyChoice = sender.tag == 0 ? .control : .command
+        KeyboardController.shared.selectSpotlightHotkey(choice)
+        refreshCustomSpotlightItems()
+    }
+
     @objc private func toggleKeyboardBacklightKeys(sender: NSMenuItem) {
         preferences.usesKeyboardBacklightKeys.toggle()
         sender.state = preferences.usesKeyboardBacklightKeys ? .on : .off
@@ -414,6 +557,8 @@ final class AppMenuController: NSObject {
     }
 
     func refreshDeviceItems() {
+        KeyboardController.shared.retrySpotlightHotkey()
+        refreshCustomSpotlightItems()
         backlightItem?.isHidden = !KeyboardController.shared.isAvailable
         autostartItem?.state = LoginItemService.isEnabled ? .on : .off
     }

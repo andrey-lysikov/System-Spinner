@@ -40,6 +40,97 @@
       },
       "shouldTranslate" : false
     },
+    "NSAppleEventsUsageDescription" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : { "stringUnit" : { "state" : "translated", "value" : "ينشئ Spotlight المخصص الملاحظات ويفتحها وينفذ الأوامر التي تختارها." } },
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Eigener Spotlight erstellt und öffnet Notizen und führt die von dir ausgewählten Befehle aus." } },
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Spotlight Panel creates and opens notes and runs the commands you choose." } },
+        "fr" : { "stringUnit" : { "state" : "translated", "value" : "Spotlight personnalisé crée et ouvre des notes et exécute les commandes que vous choisissez." } },
+        "it" : { "stringUnit" : { "state" : "translated", "value" : "Spotlight personalizzato crea e apre note ed esegue i comandi che scegli." } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "カスタム Spotlight は、メモの作成・オープンと、選択したコマンドの実行に使用されます。" } },
+        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Панель Spotlight создаёт и открывает заметки и выполняет выбранные вами команды." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "自定义 Spotlight 可创建和打开备忘录，并运行你选择的命令。" } }
+      }
+    },
+    "NSCalendarsFullAccessUsageDescription" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : { "stringUnit" : { "state" : "translated", "value" : "يعثر Spotlight المخصص على أحداث التقويم وينشئها فقط عند استخدامه." } },
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Eigener Spotlight findet und erstellt Kalendertermine nur, wenn du ihn verwendest." } },
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Spotlight Panel finds and creates calendar events only when you use it." } },
+        "fr" : { "stringUnit" : { "state" : "translated", "value" : "Spotlight personnalisé recherche et crée des événements de calendrier uniquement lorsque vous l’utilisez." } },
+        "it" : { "stringUnit" : { "state" : "translated", "value" : "Spotlight personalizzato cerca e crea eventi del calendario solo quando lo utilizzi." } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "カスタム Spotlight は、使用時にのみカレンダーの予定を検索・作成します。" } },
+        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Панель Spotlight ищет и создаёт события календаря только по вашему запросу." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "自定义 Spotlight 仅在你使用时查找和创建日历日程。" } }
+      }
+    },
+    "NSContactsUsageDescription" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : { "stringUnit" : { "state" : "translated", "value" : "يعثر Spotlight المخصص على جهات الاتصال فقط عندما تبحث عنها." } },
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Eigener Spotlight findet Kontakte nur, wenn du danach suchst." } },
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Spotlight Panel finds contacts only when you search for them." } },
+        "fr" : { "stringUnit" : { "state" : "translated", "value" : "Spotlight personnalisé recherche des contacts uniquement lorsque vous les recherchez." } },
+        "it" : { "stringUnit" : { "state" : "translated", "value" : "Spotlight personalizzato trova i contatti solo quando li cerchi." } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "カスタム Spotlight は、検索時にのみ連絡先を検索します。" } },
+        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Панель Spotlight ищет контакты только по вашему запросу." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "自定义 Spotlight 仅在你搜索时查找通讯录联系人。" } }
+      }
+    },
+    "NSRemindersFullAccessUsageDescription" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : { "stringUnit" : { "state" : "translated", "value" : "يعثر Spotlight المخصص على التذكيرات وينشئها فقط عند استخدامه." } },
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Eigener Spotlight findet und erstellt Erinnerungen nur, wenn du ihn verwendest." } },
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Spotlight Panel finds and creates reminders only when you use it." } },
+        "fr" : { "stringUnit" : { "state" : "translated", "value" : "Spotlight personnalisé recherche et crée des rappels uniquement lorsque vous l’utilisez." } },
+        "it" : { "stringUnit" : { "state" : "translated", "value" : "Spotlight personalizzato cerca e crea promemoria solo quando lo utilizzi." } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "カスタム Spotlight は、使用時にのみリマインダーを検索・作成します。" } },
+        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Панель Spotlight ищет и создаёт напоминания только по вашему запросу." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "自定义 Spotlight 仅在你使用时查找和创建提醒事项。" } }
+      }
+    },
+    "NSDesktopFolderUsageDescription" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : { "stringUnit" : { "state" : "translated", "value" : "تبحث لوحة Spotlight في ملفات سطح المكتب فقط عند استخدام البحث عن الملفات." } },
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Spotlight-Panel durchsucht Dateien auf dem Schreibtisch nur, wenn du die Dateisuche verwendest." } },
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Spotlight Panel searches files on your Desktop only when you use file search." } },
+        "fr" : { "stringUnit" : { "state" : "translated", "value" : "Panneau Spotlight recherche les fichiers du Bureau uniquement lorsque vous utilisez la recherche de fichiers." } },
+        "it" : { "stringUnit" : { "state" : "translated", "value" : "Pannello Spotlight cerca i file sulla Scrivania solo quando usi la ricerca file." } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "Spotlight パネルは、ファイル検索の使用時にのみデスクトップのファイルを検索します。" } },
+        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Панель Spotlight ищет файлы на рабочем столе только при использовании поиска файлов." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "Spotlight 面板仅在你使用文件搜索时搜索桌面上的文件。" } }
+      }
+    },
+    "NSDocumentsFolderUsageDescription" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : { "stringUnit" : { "state" : "translated", "value" : "تبحث لوحة Spotlight في ملفات المستندات فقط عند استخدام البحث عن الملفات." } },
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Spotlight-Panel durchsucht Dateien in Dokumente nur, wenn du die Dateisuche verwendest." } },
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Spotlight Panel searches files in Documents only when you use file search." } },
+        "fr" : { "stringUnit" : { "state" : "translated", "value" : "Panneau Spotlight recherche les fichiers dans Documents uniquement lorsque vous utilisez la recherche de fichiers." } },
+        "it" : { "stringUnit" : { "state" : "translated", "value" : "Pannello Spotlight cerca i file in Documenti solo quando usi la ricerca file." } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "Spotlight パネルは、ファイル検索の使用時にのみ書類内のファイルを検索します。" } },
+        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Панель Spotlight ищет файлы в «Документах» только при использовании поиска файлов." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "Spotlight 面板仅在你使用文件搜索时搜索“文稿”中的文件。" } }
+      }
+    },
+    "NSDownloadsFolderUsageDescription" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : { "stringUnit" : { "state" : "translated", "value" : "تبحث لوحة Spotlight في ملفات التنزيلات فقط عند استخدام البحث عن الملفات." } },
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Spotlight-Panel durchsucht Dateien in Downloads nur, wenn du die Dateisuche verwendest." } },
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Spotlight Panel searches files in Downloads only when you use file search." } },
+        "fr" : { "stringUnit" : { "state" : "translated", "value" : "Panneau Spotlight recherche les fichiers dans Téléchargements uniquement lorsque vous utilisez la recherche de fichiers." } },
+        "it" : { "stringUnit" : { "state" : "translated", "value" : "Pannello Spotlight cerca i file in Download solo quando usi la ricerca file." } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "Spotlight パネルは、ファイル検索の使用時にのみダウンロード内のファイルを検索します。" } },
+        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Панель Spotlight ищет файлы в «Загрузках» только при использовании поиска файлов." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "Spotlight 面板仅在你使用文件搜索时搜索“下载”中的文件。" } }
+      }
+    },
     "NSLocationUsageDescription" : {
       "extractionState" : "manual",
       "localizations" : {

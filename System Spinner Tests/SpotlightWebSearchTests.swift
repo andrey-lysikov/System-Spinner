@@ -1,0 +1,45 @@
+//  Copyright © AndreyLysikov
+//  SPDX-License-Identifier: Apache-2.0
+
+import Foundation
+import Testing
+@testable import System_Spinner
+
+@Suite("Spotlight Google search")
+struct SpotlightWebSearchTests {
+    @Test("Natural questions become web searches")
+    func questionRecognition() {
+        let query = "Сколько у Сталлоне детей"
+        #expect(SpotlightInterpreter.webSearchRequest(query) == .webSearch(query))
+        #expect(SpotlightInterpreter.webSearchRequest("How many children does Stallone have?") != nil)
+        #expect(SpotlightInterpreter.webSearchRequest("пять баксов") == nil)
+        #expect(SpotlightInterpreter.webSearchRequest("погода") == nil)
+    }
+
+    @Test("Google redirect links and HTML entities are decoded")
+    func parsesGoogleResults() throws {
+        let html = """
+            <a class="result" href="/url?q=https%3A%2F%2Fexample.com%2Fchildren&amp;sa=U">
+              <span><h3>Sylvester Stallone &amp; family &#8212; children</h3></span>
+            </a>
+            <a href="/url?q=https%3A%2F%2Fexample.com%2Fchildren&amp;sa=U"><h3>Duplicate</h3></a>
+            <a href="/url?q=javascript%3Aalert(1)"><h3>Unsafe</h3></a>
+            """
+        let results = try SpotlightWebSearchService.parse(html: html, limit: 8)
+        #expect(results.count == 1)
+        #expect(results[0].kind == .web)
+        #expect(results[0].title == "Sylvester Stallone & family — children")
+        #expect(results[0].url?.absoluteString == "https://example.com/children")
+        #expect(results[0].actionURL == results[0].url)
+        #expect(try SpotlightWebSearchService.parse(html: html, limit: 0).isEmpty)
+    }
+
+    @Test("An empty Google answer retains a direct browser action")
+    func fallbackOpensGoogle() throws {
+        let result = SpotlightWebSearchService.fallbackResult(query: "Сколько у Сталлоне детей")
+        #expect(result.subtitle == "Google")
+        #expect(result.kind == .web)
+        let components = try #require(URLComponents(url: result.actionURL!, resolvingAgainstBaseURL: false))
+        #expect(components.queryItems?.first(where: { $0.name == "q" })?.value == "Сколько у Сталлоне детей")
+    }
+}

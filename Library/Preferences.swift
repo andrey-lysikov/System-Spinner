@@ -146,22 +146,6 @@ struct AdjustmentScale: Equatable {
 final class Preferences: @unchecked Sendable {
     static let shared = Preferences()
 
-    private init() {
-        Self.removeLegacyValues()
-    }
-
-    @available(*, deprecated, message: "One-time preference cleanup; remove in the next release")
-    private static func removeLegacyValues() {
-        let defaults = UserDefaults.standard
-        let obsoleteKeys = ["group.lastCheckVersion", "adjSteps", "adjReduceLastStep", "usePopUpAnimation", "systemChartColor", "spinnerUpdateInterval"]
-        for key in obsoleteKeys {
-            defaults.removeObject(forKey: key)
-        }
-        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("brightness.") || key.hasPrefix("volume.") {
-            defaults.removeObject(forKey: key)
-        }
-    }
-
     @Stored("spinnerActive", "Loader")
     var spinnerName: String
 
@@ -192,6 +176,54 @@ final class Preferences: @unchecked Sendable {
 
     @Stored("keyboardBacklightKeys", false)
     var usesKeyboardBacklightKeys: Bool
+
+    @Stored("customSpotlightEnabled", false)
+    var usesCustomSpotlight: Bool
+
+    @Stored("customSpotlightHotkey", "command")
+    var customSpotlightHotkey: String
+
+    @Stored("customSpotlightPanelGeometry", [Double]())
+    var customSpotlightPanelGeometry: [Double]
+
+    @Stored("customSpotlightApplications", true)
+    var spotlightApplicationsEnabled: Bool
+
+    @Stored("customSpotlightCommands", true)
+    var spotlightCommandsEnabled: Bool
+
+    @Stored("customSpotlightCalculator", true)
+    var spotlightCalculatorEnabled: Bool
+
+    @Stored("customSpotlightConverters", true)
+    var spotlightConvertersEnabled: Bool
+
+    @Stored("customSpotlightTime", true)
+    var spotlightTimeEnabled: Bool
+
+    @Stored("customSpotlightWeather", true)
+    var spotlightWeatherEnabled: Bool
+
+    @Stored("customSpotlightWebSearch", true)
+    var spotlightWebSearchEnabled: Bool
+
+    @Stored("customSpotlightFiles", true)
+    var spotlightFilesEnabled: Bool
+
+    @Stored("customSpotlightContacts", true)
+    var spotlightContactsEnabled: Bool
+
+    @Stored("customSpotlightCalendar", true)
+    var spotlightCalendarEnabled: Bool
+
+    @Stored("customSpotlightNotes", true)
+    var spotlightNotesEnabled: Bool
+
+    @Stored("customSpotlightMail", true)
+    var spotlightMailEnabled: Bool
+
+    @Stored("customSpotlightActions", true)
+    var spotlightActionsEnabled: Bool
 
     @Stored("lastVersionCheckTime", 0.0)
     private var lastVersionCheckTime: TimeInterval

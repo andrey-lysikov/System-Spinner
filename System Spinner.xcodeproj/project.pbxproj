@@ -136,8 +136,6 @@
 				7FAA10012E77000100AB0001 /* Library */,
 			);
 			name = "System Spinner";
-			packageProductDependencies = (
-			);
 			productName = "System Spinner";
 			productReference = 7FB908A72B67B9A400E9EE24 /* System Spinner.app */;
 			productType = "com.apple.product-type.application";
@@ -159,8 +157,6 @@
 				7FBB10032E88000100BB0003 /* System Spinner Tests */,
 			);
 			name = "System Spinner Tests";
-			packageProductDependencies = (
-			);
 			productName = "System Spinner Tests";
 			productReference = 7FBB10022E88000100BB0002 /* System Spinner Tests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
@@ -197,8 +193,6 @@
 				ar,
 			);
 			mainGroup = 7FB9089E2B67B9A400E9EE24;
-			packageReferences = (
-			);
 			productRefGroup = 7FB908A82B67B9A400E9EE24 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
@@ -345,6 +339,7 @@
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CLANG_ENABLE_MODULES = YES;
 				CLANG_ENABLE_OBJC_WEAK = YES;
+				CODE_SIGN_ENTITLEMENTS = System_Spinner.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
@@ -352,17 +347,23 @@
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = D2GKV4ZUT5;
 				ENABLE_HARDENED_RUNTIME = NO;
-				CODE_SIGN_ENTITLEMENTS = System_Spinner.entitlements;
 				FRAMEWORK_SEARCH_PATHS = "$(inherited)";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "System Spinner";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				INFOPLIST_KEY_LSUIElement = YES;
+				INFOPLIST_KEY_NSAppleEventsUsageDescription = "Spotlight Panel creates and opens notes and runs the commands you choose.";
+				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "Spotlight Panel finds and creates calendar events only when you use it.";
+				INFOPLIST_KEY_NSContactsUsageDescription = "Spotlight Panel finds contacts only when you search for them.";
+				INFOPLIST_KEY_NSDesktopFolderUsageDescription = "Spotlight Panel searches files on your Desktop only when you use file search.";
+				INFOPLIST_KEY_NSDocumentsFolderUsageDescription = "Spotlight Panel searches files in Documents only when you use file search.";
+				INFOPLIST_KEY_NSDownloadsFolderUsageDescription = "Spotlight Panel searches files in Downloads only when you use file search.";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				INFOPLIST_KEY_NSLocationUsageDescription = "Sun & Moon shows the sun, the moon and the weather where you are.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Sun & Moon shows the sun, the moon and the weather where you are.";
 				INFOPLIST_KEY_NSMainStoryboardFile = Main;
 				INFOPLIST_KEY_NSPrincipalClass = NSApplication;
+				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "Spotlight Panel finds and creates reminders only when you use it.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -378,7 +379,7 @@
 				SWIFT_VERSION = 6.0;
 				SYSTEM_FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
-					"$(SYSTEM_LIBRARY_DIR)/PrivateFrameworks",
+					"$(SDKROOT)$(SYSTEM_LIBRARY_DIR)/PrivateFrameworks",
 				);
 			};
 			name = Debug;
@@ -390,6 +391,7 @@
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CLANG_ENABLE_MODULES = YES;
 				CLANG_ENABLE_OBJC_WEAK = YES;
+				CODE_SIGN_ENTITLEMENTS = System_Spinner.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
@@ -397,17 +399,23 @@
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = D2GKV4ZUT5;
 				ENABLE_HARDENED_RUNTIME = YES;
-				CODE_SIGN_ENTITLEMENTS = System_Spinner.entitlements;
 				FRAMEWORK_SEARCH_PATHS = "$(inherited)";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "System Spinner";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				INFOPLIST_KEY_LSUIElement = YES;
+				INFOPLIST_KEY_NSAppleEventsUsageDescription = "Spotlight Panel creates and opens notes and runs the commands you choose.";
+				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "Spotlight Panel finds and creates calendar events only when you use it.";
+				INFOPLIST_KEY_NSContactsUsageDescription = "Spotlight Panel finds contacts only when you search for them.";
+				INFOPLIST_KEY_NSDesktopFolderUsageDescription = "Spotlight Panel searches files on your Desktop only when you use file search.";
+				INFOPLIST_KEY_NSDocumentsFolderUsageDescription = "Spotlight Panel searches files in Documents only when you use file search.";
+				INFOPLIST_KEY_NSDownloadsFolderUsageDescription = "Spotlight Panel searches files in Downloads only when you use file search.";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				INFOPLIST_KEY_NSLocationUsageDescription = "Sun & Moon shows the sun, the moon and the weather where you are.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Sun & Moon shows the sun, the moon and the weather where you are.";
 				INFOPLIST_KEY_NSMainStoryboardFile = Main;
 				INFOPLIST_KEY_NSPrincipalClass = NSApplication;
+				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "Spotlight Panel finds and creates reminders only when you use it.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -423,7 +431,7 @@
 				SWIFT_VERSION = 6.0;
 				SYSTEM_FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
-					"$(SYSTEM_LIBRARY_DIR)/PrivateFrameworks",
+					"$(SDKROOT)$(SYSTEM_LIBRARY_DIR)/PrivateFrameworks",
 				);
 			};
 			name = Release;
@@ -506,6 +514,7 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
 	};
 	rootObject = 7FB9089F2B67B9A400E9EE24 /* Project object */;
 }

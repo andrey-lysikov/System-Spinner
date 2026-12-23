@@ -153,7 +153,7 @@ enum SkyWeather: Equatable, Sendable {
 @MainActor
 final class SkyLocator: NSObject, CLLocationManagerDelegate {
     private let manager = CLLocationManager()
-    private var pending: ((SkyLocation.Coordinate?) -> Void)?
+    private var pending: [(SkyLocation.Coordinate?) -> Void] = []
     private(set) var coordinate: SkyLocation.Coordinate?
 
     override init() {
@@ -163,7 +163,8 @@ final class SkyLocator: NSObject, CLLocationManagerDelegate {
     }
 
     func locate(_ completion: @escaping (SkyLocation.Coordinate?) -> Void) {
-        pending = completion
+        pending.append(completion)
+        guard pending.count == 1 else { return }
         switch manager.authorizationStatus {
         case .notDetermined:
             manager.requestWhenInUseAuthorization()
@@ -175,7 +176,7 @@ final class SkyLocator: NSObject, CLLocationManagerDelegate {
     }
 
     func cancel() {
-        pending = nil
+        pending.removeAll()
         manager.stopUpdatingLocation()
     }
 
@@ -183,15 +184,15 @@ final class SkyLocator: NSObject, CLLocationManagerDelegate {
         if let located {
             coordinate = located
         }
-        let completion = pending
-        pending = nil
-        completion?(coordinate)
+        let completions = pending
+        pending.removeAll()
+        completions.forEach { $0(coordinate) }
     }
 
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         let status = manager.authorizationStatus
         MainActor.assumeIsolated {
-            guard pending != nil else { return }
+            guard !pending.isEmpty else { return }
             switch status {
             case .notDetermined:
                 return
@@ -269,6 +270,14 @@ final class SkyWeatherService {
 
     var sky: SkyIcon.State {
         SkyIcon.now(location: location, weather: current)
+    }
+
+    func currentLocation() async -> SkyLocation.Coordinate? {
+        await withCheckedContinuation { continuation in
+            locator.locate { coordinate in
+                continuation.resume(returning: coordinate)
+            }
+        }
     }
 
     func refreshIfNeeded() {

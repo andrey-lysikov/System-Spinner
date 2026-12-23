@@ -1,5 +1,10 @@
 # Changelog
 
+## 7.0
+
+- Spotlight panel for apps, commands, and local tools
+- Bugfix
+
 ## 6.5
 
 - Replaced CGEventTap with HID UserKeyMapping and Carbon hotkeys to avoid TCC AX_TRANSPARENCY_INDICATOR on macOS 27.3

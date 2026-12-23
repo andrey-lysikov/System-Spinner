@@ -16,9 +16,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         UNUserNotificationCenter.current().delegate = self
         statusItemController.start()
+        if Preferences.shared.usesCustomSpotlight {
+            SpotlightPanelController.shared.start()
+            KeyboardController.shared.startSpotlightHotkey()
+        }
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        KeyboardController.shared.retrySpotlightHotkey()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        KeyboardController.shared.stopSpotlightHotkey()
+        SpotlightPanelController.shared.stop()
         KeyboardController.shared.stop()
         statusItemController.stop()
     }
@@ -44,6 +54,8 @@ extension AppDelegate: @preconcurrency UNUserNotificationCenterDelegate {
         switch NotificationAction(rawValue: response.actionIdentifier) {
         case .download:
             NSWorkspace.shared.open(UpdateChecker.latestReleaseURL)
+        case .openKeyboardShortcuts:
+            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!)
         case nil:
             break
         }
@@ -57,20 +69,20 @@ extension AppDelegate: @preconcurrency UNUserNotificationCenterDelegate {
     }
 }
 
-enum NotificationAction: String {
+enum NotificationAction: String, CaseIterable {
     case download = "action.download"
+    case openKeyboardShortcuts = "action.openKeyboardShortcuts"
 
     var title: String {
         switch self {
         case .download: return localizedString("Download")
+        case .openKeyboardShortcuts: return localizedString("Open Keyboard Settings")
         }
     }
 }
 
 final class NotificationService: Sendable {
     static let shared = NotificationService()
-
-    private static let categoryIdentifier = "ACTION"
 
     private init() {}
 
@@ -85,18 +97,19 @@ final class NotificationService: Sendable {
             content.body = body
             content.sound = .default
 
-            if let action {
+            let categories = NotificationAction.allCases.map { action in
                 let button = UNNotificationAction(identifier: action.rawValue, title: action.title, options: [])
-                let category = UNNotificationCategory(identifier: Self.categoryIdentifier,
-                                                      actions: [button],
-                                                      intentIdentifiers: [],
-                                                      hiddenPreviewsBodyPlaceholder: "",
-                                                      options: .customDismissAction)
-                content.categoryIdentifier = Self.categoryIdentifier
-                center.setNotificationCategories([category])
+                return UNNotificationCategory(identifier: "ACTION.\(action.rawValue)",
+                                              actions: [button],
+                                              intentIdentifiers: [],
+                                              hiddenPreviewsBodyPlaceholder: "",
+                                              options: .customDismissAction)
+            }
+            center.setNotificationCategories(Set(categories))
+            if let action {
+                content.categoryIdentifier = "ACTION.\(action.rawValue)"
             }
 
-            center.removeAllPendingNotificationRequests()
             center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
         }
     }

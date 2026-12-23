@@ -113,6 +113,7 @@ final class KeyboardController {
     private typealias AutoBrightnessEnabled = @convention(c) (AnyObject, Selector, UInt64) -> Bool
     private typealias SetAutoBrightnessEnabled = @convention(c) (AnyObject, Selector, Bool, UInt64) -> Bool
 
+    nonisolated private static let mediaHotKeySignature = OSType(0x5353_4E52)
     private static let frameworkPath = "/System/Library/PrivateFrameworks/CoreBrightness.framework/CoreBrightness"
     private static let copyIDsSelector = Selector(("copyKeyboardBacklightIDs"))
     private static let isBuiltInSelector = Selector(("isKeyboardBuiltIn:"))
@@ -148,6 +149,10 @@ final class KeyboardController {
     private var hotKeys: [EventHotKeyRef] = []
     private var hotKeyBindings: [UInt32: HotKeyBinding] = [:]
     private var eventHandler: EventHandlerRef?
+    private var spotlightEventHandler: EventHandlerRef?
+    private var spotlightHotKey: EventHotKeyRef?
+    private var pendingSpotlightHotkeyChoice: SpotlightHotkeyChoice?
+    private(set) var activeSpotlightHotkeyChoice: SpotlightHotkeyChoice?
     private var signalSources: [DispatchSourceSignal] = []
     private var hidNotificationPort: IONotificationPortRef?
     private var addedServicesIterator = io_iterator_t()
@@ -220,6 +225,10 @@ final class KeyboardController {
 
     nonisolated static func shouldRemapBrightness(alwaysUsesCustomOSD: Bool, hasExternalDisplay: Bool) -> Bool {
         alwaysUsesCustomOSD || hasExternalDisplay
+    }
+
+    nonisolated static func isMediaHotKey(signature: UInt32) -> Bool {
+        signature == mediaHotKeySignature
     }
 
     func stop() {
@@ -421,7 +430,7 @@ final class KeyboardController {
     }
 
     private func registerHotKey(_ action: KeyboardMediaKey, keyCode: UInt32, identifier: UInt32, modifiers: UInt32, fine: Bool) -> Bool {
-        let hotKeyID = EventHotKeyID(signature: 0x5353_4E52, id: identifier)
+        let hotKeyID = EventHotKeyID(signature: Self.mediaHotKeySignature, id: identifier)
         var hotKey: EventHotKeyRef?
         let status = RegisterEventHotKey(keyCode, modifiers, hotKeyID, GetApplicationEventTarget(), 0, &hotKey)
         guard status == noErr, let hotKey else { return false }
@@ -442,7 +451,10 @@ final class KeyboardController {
             nil,
             &identifier
         )
-        guard status == noErr, let binding = hotKeyBindings[identifier.id] else {
+        guard status == noErr,
+              Self.isMediaHotKey(signature: identifier.signature),
+              let binding = hotKeyBindings[identifier.id]
+        else {
             return OSStatus(eventNotHandledErr)
         }
         guard GetEventKind(event) == UInt32(kEventHotKeyPressed) else { return noErr }
@@ -594,6 +606,155 @@ final class KeyboardController {
         let check = unsafeBitCast(method, to: BoolForKeyboard.self)
         return check(client, Self.isBuiltInSelector, identifier)
     }
+}
+
+extension KeyboardController {
+    private static let spotlightHotkeySignature = OSType(0x5350_4F54)
+    private static let spotlightHotkeyID: UInt32 = 1
+
+    func startSpotlightHotkey() {
+        guard preferences.usesCustomSpotlight else { return }
+        let choice = SpotlightHotkeyChoice(rawValue: preferences.customSpotlightHotkey) ?? .command
+        applySpotlightHotkey(choice, notify: false)
+    }
+
+    func stopSpotlightHotkey() {
+        pendingSpotlightHotkeyChoice = nil
+        unregisterSpotlightHotkey()
+        if let spotlightEventHandler {
+            RemoveEventHandler(spotlightEventHandler)
+        }
+        spotlightEventHandler = nil
+    }
+
+    @discardableResult
+    func selectSpotlightHotkey(_ choice: SpotlightHotkeyChoice) -> Bool {
+        applySpotlightHotkey(choice, notify: true)
+    }
+
+    func retrySpotlightHotkey() {
+        guard preferences.usesCustomSpotlight, let pendingSpotlightHotkeyChoice else { return }
+        applySpotlightHotkey(pendingSpotlightHotkeyChoice, notify: false)
+    }
+
+    @discardableResult
+    private func applySpotlightHotkey(_ choice: SpotlightHotkeyChoice, notify: Bool) -> Bool {
+        guard preferences.usesCustomSpotlight else { return false }
+        if activeSpotlightHotkeyChoice == choice, spotlightHotKey != nil {
+            pendingSpotlightHotkeyChoice = nil
+            return true
+        }
+        guard installSpotlightHandlerIfNeeded() else {
+            pendingSpotlightHotkeyChoice = choice
+            if notify { notifySpotlightHotkeyFailure(choice, conflict: Self.systemSpotlightConflict(for: choice)) }
+            return false
+        }
+
+        let identifier = EventHotKeyID(signature: Self.spotlightHotkeySignature, id: Self.spotlightHotkeyID)
+        var replacement: EventHotKeyRef?
+        let status = RegisterEventHotKey(
+            choice.keyCode,
+            choice.carbonModifiers,
+            identifier,
+            GetApplicationEventTarget(),
+            0,
+            &replacement
+        )
+        guard status == noErr, let replacement else {
+            pendingSpotlightHotkeyChoice = choice
+            if notify { notifySpotlightHotkeyFailure(choice, conflict: Self.systemSpotlightConflict(for: choice)) }
+            return false
+        }
+
+        if let spotlightHotKey {
+            UnregisterEventHotKey(spotlightHotKey)
+        }
+        spotlightHotKey = replacement
+        activeSpotlightHotkeyChoice = choice
+        pendingSpotlightHotkeyChoice = nil
+        preferences.customSpotlightHotkey = choice.rawValue
+        return true
+    }
+
+    private func installSpotlightHandlerIfNeeded() -> Bool {
+        guard spotlightEventHandler == nil else { return true }
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        let status = InstallEventHandler(GetApplicationEventTarget(), Self.spotlightHotkeyCallback, 1, &spec, nil, &spotlightEventHandler)
+        guard status == noErr else {
+            spotlightEventHandler = nil
+            return false
+        }
+        return true
+    }
+
+    private func unregisterSpotlightHotkey() {
+        if let spotlightHotKey {
+            UnregisterEventHotKey(spotlightHotKey)
+        }
+        spotlightHotKey = nil
+        activeSpotlightHotkeyChoice = nil
+    }
+
+    private static let spotlightHotkeyCallback: EventHandlerUPP = { _, event, _ in
+        guard let event else { return OSStatus(eventNotHandledErr) }
+        var identifier = EventHotKeyID()
+        let status = GetEventParameter(
+            event,
+            EventParamName(kEventParamDirectObject),
+            EventParamType(typeEventHotKeyID),
+            nil,
+            MemoryLayout<EventHotKeyID>.size,
+            nil,
+            &identifier
+        )
+        guard status == noErr, identifier.signature == spotlightHotkeySignature, identifier.id == spotlightHotkeyID else {
+            return OSStatus(eventNotHandledErr)
+        }
+        Task { @MainActor in
+            SpotlightPanelController.shared.toggle()
+        }
+        return noErr
+    }
+
+    private func notifySpotlightHotkeyFailure(_ choice: SpotlightHotkeyChoice, conflict: SystemHotkeyConflict?) {
+        let reason: String
+        switch conflict {
+        case .spotlight:
+            reason = localizedString("Disable Command+Space for Spotlight in Keyboard Shortcuts, then select it again.")
+        case .inputSource:
+            reason = localizedString("Disable Control+Space for input source switching in Keyboard Shortcuts, then select it again.")
+        case nil:
+            reason = localizedString("The shortcut is already in use by another application or macOS.")
+        }
+        NotificationService.shared.send(
+            title: String(format: localizedString("Couldn't use %@"), choice.title),
+            body: reason,
+            action: .openKeyboardShortcuts
+        )
+        if let url = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    nonisolated static func systemSpotlightConflict(for choice: SpotlightHotkeyChoice, defaults: UserDefaults? = UserDefaults(suiteName: "com.apple.symbolichotkeys")) -> SystemHotkeyConflict? {
+        let conflict: SystemHotkeyConflict = choice == .control ? .inputSource : .spotlight
+        let key = choice == .control ? "60" : "64"
+        guard let hotkeys = defaults?.dictionary(forKey: "AppleSymbolicHotKeys"),
+              let entry = hotkeys[key] as? [String: Any],
+              (entry["enabled"] as? NSNumber)?.boolValue == true,
+              let value = entry["value"] as? [String: Any],
+              let parameters = value["parameters"] as? [NSNumber],
+              parameters.count >= 3,
+              parameters[1].intValue == kVK_Space
+        else { return nil }
+        let expected = choice == .control ? 1_048_576 : 262_144
+        return parameters[2].intValue == expected ? conflict : nil
+    }
+}
+
+enum SystemHotkeyConflict: Equatable {
+    case spotlight
+    case inputSource
 }
 
 private func hid(_ page: UInt64, _ usage: UInt64) -> UInt64 {

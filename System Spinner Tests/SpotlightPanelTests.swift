@@ -1,0 +1,219 @@
+//  Copyright © AndreyLysikov
+//  SPDX-License-Identifier: Apache-2.0
+
+import AppKit
+import Foundation
+import Testing
+@testable import System_Spinner
+
+@Suite("Spotlight panel placement")
+struct SpotlightPanelPlacementTests {
+    private let primary = NSRect(x: 0, y: 0, width: 1440, height: 900)
+    private let secondary = NSRect(x: 1440, y: 0, width: 1920, height: 1080)
+
+    @Test("Default frame is centered on the target visible screen")
+    func defaultFrame() {
+        let visible = NSRect(x: 0, y: 25, width: 1440, height: 875)
+        let placed = SpotlightPanelPlacement.resolve(saved: [], panelHeight: 460, visible: visible, screens: [visible])
+        #expect(placed.frame.width == SpotlightPanelPlacement.defaultWidth)
+        #expect(placed.frame.height == 460)
+        #expect(abs(placed.frame.midX - visible.midX) < 0.5)
+        #expect(visible.contains(placed.frame))
+    }
+
+    @Test("Saved geometry round-trips position, width, and height")
+    func savedGeometryRoundTrip() {
+        let savedFrame = NSRect(x: 150, y: 180, width: 760, height: 530)
+        let saved = SpotlightPanelPlacement.geometry(frame: savedFrame, maxHeight: 700, userHeight: 530)
+        let placed = SpotlightPanelPlacement.resolve(saved: saved, panelHeight: 460, visible: primary, screens: [primary])
+        #expect(placed.frame == savedFrame)
+    }
+
+    @Test("Disconnected screen falls back into an online screen")
+    func disconnectedScreenFallback() {
+        let savedFrame = NSRect(x: 3600, y: 200, width: 700, height: 500)
+        let saved = SpotlightPanelPlacement.geometry(frame: savedFrame, maxHeight: 700, userHeight: 500)
+        let placed = SpotlightPanelPlacement.resolve(saved: saved, panelHeight: 460, visible: primary, screens: [primary])
+        #expect(primary.contains(placed.frame))
+        #expect(placed.frame != savedFrame)
+    }
+
+    @Test("Partly visible saved frame is clamped to its visible screen")
+    func partiallyOffscreenSavedFrame() {
+        let savedFrame = NSRect(x: 900, y: 120, width: 700, height: 500)
+        let saved = SpotlightPanelPlacement.geometry(frame: savedFrame, maxHeight: 700, userHeight: 500)
+        let placed = SpotlightPanelPlacement.resolve(saved: saved, panelHeight: 460, visible: primary, screens: [primary, secondary])
+        #expect(primary.contains(placed.frame))
+        #expect(placed.frame.maxX <= primary.maxX)
+    }
+
+    @Test("Content grows upward without moving the input edge")
+    func growsUpward() {
+        let frame = NSRect(x: 100, y: 180, width: 680, height: 64)
+        let fitted = SpotlightPanelPlacement.fittedFrame(
+            frame: frame, contentHeight: 360, maxHeight: 480, screenTop: 900
+        )
+        #expect(fitted.minY == frame.minY)
+        #expect(fitted.height == 360)
+        #expect(fitted.maxY > frame.maxY)
+    }
+
+    @Test("Automatic results show up to four rows before scrolling")
+    func automaticResultRows() {
+        for count in [1, 2, 4] {
+            let height = SpotlightPanelPlacement.automaticResultsHeight(
+                contentHeight: CGFloat(count) * 50, itemCount: count, available: 500
+            )
+            #expect(height == CGFloat(count) * 50)
+        }
+        let scrolling = SpotlightPanelPlacement.automaticResultsHeight(
+            contentHeight: 400, itemCount: 8, available: 500
+        )
+        #expect(scrolling == 200)
+        let limited = SpotlightPanelPlacement.automaticResultsHeight(
+            contentHeight: 400, itemCount: 8, available: 120
+        )
+        #expect(limited == 120)
+    }
+
+    @Test("Dimensions are clamped to the visible screen")
+    func clampsToVisibleScreen() {
+        let small = NSRect(x: 0, y: 0, width: 400, height: 220)
+        let saved = [0.0, 0.0, 2000.0, 2000.0, 1.0, 2000.0]
+        let placed = SpotlightPanelPlacement.resolve(saved: saved, panelHeight: 460, visible: small, screens: [small])
+        #expect(placed.frame.width <= max(SpotlightPanelPlacement.minWidth, small.width))
+        #expect(placed.frame.height <= max(SpotlightPanelPlacement.minHeight, small.height))
+    }
+}
+
+@Suite("Spotlight panel window")
+struct SpotlightPanelWindowTests {
+    @Test("The real panel shows, hides, and releases its window")
+    @MainActor
+    func showHideAndStop() {
+        let controller = SpotlightPanelController()
+        controller.start()
+        #expect(!controller.isVisible)
+        #expect(controller.window?.isRestorable == false)
+        controller.show()
+        #expect(controller.isVisible)
+        #expect(controller.window?.canBecomeKey == true)
+        #expect(controller.window?.styleMask.contains(.resizable) == true)
+        controller.hide()
+        #expect(!controller.isVisible)
+        controller.stop()
+        #expect(controller.window == nil)
+    }
+}
+
+@Suite("Spotlight panel selection")
+struct SpotlightPanelSelectionTests {
+    @Test("Selection moves by arrows and clamps at the list bounds")
+    func movesAndClamps() {
+        let ids = ["a", "b", "c"]
+        #expect(SpotlightPanelPlacement.nextSelection(current: nil, delta: 1, ids: ids) == "a")
+        #expect(SpotlightPanelPlacement.nextSelection(current: nil, delta: -1, ids: ids) == "c")
+        #expect(SpotlightPanelPlacement.nextSelection(current: "a", delta: 1, ids: ids) == "b")
+        #expect(SpotlightPanelPlacement.nextSelection(current: "b", delta: -1, ids: ids) == "a")
+        #expect(SpotlightPanelPlacement.nextSelection(current: "a", delta: -1, ids: ids) == "a")
+        #expect(SpotlightPanelPlacement.nextSelection(current: "c", delta: 1, ids: ids) == "c")
+    }
+
+    @Test("Selection handles empty lists and removed items")
+    func resolvesRemovedSelection() {
+        #expect(SpotlightPanelPlacement.nextSelection(current: "a", delta: 1, ids: []) == nil)
+        #expect(SpotlightPanelPlacement.resolvedSelection(current: "b", ids: ["a", "b", "c"]) == "b")
+        #expect(SpotlightPanelPlacement.resolvedSelection(current: "gone", ids: ["a", "b"]) == "a")
+        #expect(SpotlightPanelPlacement.resolvedSelection(current: nil, ids: []) == nil)
+    }
+}
+
+
+@Suite("Spotlight command visibility")
+struct SpotlightCommandVisibilityTests {
+    @Test("Finished output is cleared on hide while a running command is retained")
+    @MainActor
+    func finishedOutputIsClearedOnHide() async throws {
+        let preferences = Preferences.shared
+        let previousCommands = preferences.spotlightCommandsEnabled
+        let previousApplications = preferences.spotlightApplicationsEnabled
+        preferences.spotlightCommandsEnabled = true
+        preferences.spotlightApplicationsEnabled = false
+
+        let index = SpotlightCommandIndex()
+        let viewModel = SpotlightViewModel(commandIndex: index)
+        defer {
+            viewModel.cancelCurrentAction()
+            viewModel.stop()
+            preferences.spotlightCommandsEnabled = previousCommands
+            preferences.spotlightApplicationsEnabled = previousApplications
+        }
+
+        index.refresh()
+        for _ in 0..<100 {
+            if index.match("echo hidden-output")?.mode == .inline, index.match("cat")?.mode == .inline { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+
+        viewModel.input = "echo hidden-output"
+        viewModel.performSelected()
+        for _ in 0..<100 {
+            if viewModel.commandRun?.isRunning == false { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let finished = try #require(viewModel.commandRun)
+        #expect(!finished.isRunning)
+        #expect(finished.output.contains("hidden-output"))
+
+        viewModel.panelDidHide()
+        #expect(viewModel.commandRun == nil)
+
+        viewModel.input = "cat"
+        viewModel.performSelected()
+        #expect(viewModel.commandRun?.isRunning == true)
+        viewModel.panelDidHide()
+        #expect(viewModel.commandRun?.isRunning == true)
+        #expect(viewModel.isInputLocked)
+        viewModel.cancelCurrentAction()
+        #expect(!viewModel.isInputLocked)
+    }
+
+    @Test("Starting a command prevents delayed search results from replacing its output")
+    @MainActor
+    func commandStartCancelsPendingSearch() async throws {
+        let preferences = Preferences.shared
+        let keys: [ReferenceWritableKeyPath<Preferences, Bool>] = [
+            \.spotlightCommandsEnabled, \.spotlightApplicationsEnabled,
+            \.spotlightFilesEnabled, \.spotlightContactsEnabled, \.spotlightCalendarEnabled,
+            \.spotlightNotesEnabled, \.spotlightMailEnabled,
+        ]
+        let previous = keys.map { preferences[keyPath: $0] }
+        for key in keys { preferences[keyPath: key] = false }
+        preferences.spotlightCommandsEnabled = true
+
+        let index = SpotlightCommandIndex()
+        let viewModel = SpotlightViewModel(commandIndex: index)
+        defer {
+            viewModel.cancelCurrentAction()
+            viewModel.stop()
+            for (key, value) in zip(keys, previous) { preferences[keyPath: key] = value }
+        }
+
+        index.refresh()
+        for _ in 0..<100 {
+            if index.match("cat")?.mode == .inline { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        viewModel.input = "cat"
+        viewModel.performSelected()
+        #expect(viewModel.commandRun?.isRunning == true)
+
+        try await Task.sleep(for: .milliseconds(700))
+        #expect(viewModel.items.isEmpty)
+        #expect(viewModel.selectedItem == nil)
+        #expect(!viewModel.isSearching)
+        #expect(viewModel.isInputLocked)
+        viewModel.cancelCurrentAction()
+        #expect(!viewModel.isInputLocked)
+    }
+}

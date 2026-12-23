@@ -18,6 +18,7 @@ This is the MacOS version, if you are looking for Windows go to [System Spinner 
 - Audio and brightness control for external monitors (over HDMI/DVI/USB-C with the standard media keys)
 - Keyboard backlight control on F5/F6 (disables the light sensor when manual control is enabled)
 - System-style OSD for brightness, volume, mute, and keyboard backlight
+- Spotlight panel for apps, commands, and local tools
 - Top 10 CPU and memory processes in the popup and detail windows
 - Network utilisation and external IP address (uses checkip.dyndns.org; external IP lookup can be disabled)
 - SMC information for CPU temperature and fans (detected automatically)
