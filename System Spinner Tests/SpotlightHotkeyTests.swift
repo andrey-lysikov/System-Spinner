@@ -17,18 +17,42 @@ struct SpotlightHotkeyTests {
     @MainActor
     func registersControlSpace() {
         let preferences = Preferences.shared
+        let controller = KeyboardController.shared
         let previousEnabled = preferences.usesCustomSpotlight
         let previousChoice = preferences.customSpotlightHotkey
         defer {
-            KeyboardController.shared.stopSpotlightHotkey()
+            controller.spotlightConflictProvider = nil
+            controller.stopSpotlightHotkey()
             preferences.usesCustomSpotlight = previousEnabled
             preferences.customSpotlightHotkey = previousChoice
         }
         preferences.usesCustomSpotlight = true
+        controller.spotlightConflictProvider = { _ in nil }
 
-        #expect(KeyboardController.shared.selectSpotlightHotkey(.control))
-        #expect(KeyboardController.shared.activeSpotlightHotkeyChoice == .control)
+        #expect(controller.selectSpotlightHotkey(.control))
+        #expect(controller.activeSpotlightHotkeyChoice == .control)
         #expect(preferences.customSpotlightHotkey == SpotlightHotkeyChoice.control.rawValue)
+    }
+
+    @Test("A hotkey owned by an active system shortcut is not registered")
+    @MainActor
+    func systemConflictRejectsSelection() {
+        let preferences = Preferences.shared
+        let controller = KeyboardController.shared
+        let previousEnabled = preferences.usesCustomSpotlight
+        let previousChoice = preferences.customSpotlightHotkey
+        defer {
+            controller.spotlightConflictProvider = nil
+            controller.stopSpotlightHotkey()
+            preferences.usesCustomSpotlight = previousEnabled
+            preferences.customSpotlightHotkey = previousChoice
+        }
+        preferences.usesCustomSpotlight = true
+        preferences.customSpotlightHotkey = SpotlightHotkeyChoice.control.rawValue
+        controller.spotlightConflictProvider = { _ in .inputSource }
+
+        controller.startSpotlightHotkey()
+        #expect(controller.activeSpotlightHotkeyChoice == nil)
     }
 
     @Test("The active system Spotlight shortcut conflicts with Command Space")
@@ -37,7 +61,7 @@ struct SpotlightHotkeyTests {
         defaults.set([
             "64": [
                 "enabled": true,
-                "value": ["parameters": [NSNumber(32), NSNumber(49), NSNumber(262_144)]],
+                "value": ["parameters": [NSNumber(32), NSNumber(49), NSNumber(1_048_576)]],
             ],
         ], forKey: "AppleSymbolicHotKeys")
 
@@ -51,12 +75,30 @@ struct SpotlightHotkeyTests {
         defaults.set([
             "60": [
                 "enabled": true,
-                "value": ["parameters": [NSNumber(32), NSNumber(49), NSNumber(1_048_576)]],
+                "value": ["parameters": [NSNumber(32), NSNumber(49), NSNumber(262_144)]],
             ],
         ], forKey: "AppleSymbolicHotKeys")
 
         #expect(KeyboardController.systemSpotlightConflict(for: .control, defaults: defaults) == .inputSource)
         #expect(KeyboardController.systemSpotlightConflict(for: .command, defaults: defaults) == nil)
+    }
+
+    @Test("Remapped system shortcuts conflict with the matching selection")
+    func remappedShortcutConflict() {
+        let defaults = makeDefaults()
+        defaults.set([
+            "64": [
+                "enabled": true,
+                "value": ["parameters": [NSNumber(32), NSNumber(49), NSNumber(262_144)]],
+            ],
+            "60": [
+                "enabled": true,
+                "value": ["parameters": [NSNumber(32), NSNumber(49), NSNumber(1_048_576)]],
+            ],
+        ], forKey: "AppleSymbolicHotKeys")
+
+        #expect(KeyboardController.systemSpotlightConflict(for: .control, defaults: defaults) == .spotlight)
+        #expect(KeyboardController.systemSpotlightConflict(for: .command, defaults: defaults) == .inputSource)
     }
 
     @Test("Disabled and modified system shortcuts do not conflict")

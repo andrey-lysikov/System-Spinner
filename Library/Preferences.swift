@@ -5,6 +5,13 @@ import Foundation
 import Synchronization
 import AppKit
 
+private var appDefaults: UserDefaults {
+    if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+        return UserDefaults(suiteName: "SystemSpinner.Tests") ?? .standard
+    }
+    return .standard
+}
+
 @propertyWrapper
 final class Stored<Value: Sendable>: Sendable {
     private let key: String
@@ -12,14 +19,14 @@ final class Stored<Value: Sendable>: Sendable {
 
     init(_ key: String, _ defaultValue: Value) {
         self.key = key
-        cached = Mutex(UserDefaults.standard.object(forKey: key) as? Value ?? defaultValue)
+        cached = Mutex(appDefaults.object(forKey: key) as? Value ?? defaultValue)
     }
 
     var wrappedValue: Value {
         get { cached.withLock { $0 } }
         set {
             cached.withLock { $0 = newValue }
-            UserDefaults.standard.set(newValue, forKey: key)
+            appDefaults.set(newValue, forKey: key)
         }
     }
 }

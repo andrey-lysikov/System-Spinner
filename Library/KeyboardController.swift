@@ -153,6 +153,7 @@ final class KeyboardController {
     private var spotlightHotKey: EventHotKeyRef?
     private var pendingSpotlightHotkeyChoice: SpotlightHotkeyChoice?
     private(set) var activeSpotlightHotkeyChoice: SpotlightHotkeyChoice?
+    var spotlightConflictProvider: ((SpotlightHotkeyChoice) -> SystemHotkeyConflict?)?
     private var signalSources: [DispatchSourceSignal] = []
     private var hidNotificationPort: IONotificationPortRef?
     private var addedServicesIterator = io_iterator_t()
@@ -644,6 +645,17 @@ extension KeyboardController {
             pendingSpotlightHotkeyChoice = nil
             return true
         }
+        let conflict: SystemHotkeyConflict?
+        if let spotlightConflictProvider {
+            conflict = spotlightConflictProvider(choice)
+        } else {
+            conflict = Self.systemSpotlightConflict(for: choice)
+        }
+        if let conflict {
+            pendingSpotlightHotkeyChoice = choice
+            if notify { notifySpotlightHotkeyFailure(choice, conflict: conflict) }
+            return false
+        }
         guard installSpotlightHandlerIfNeeded() else {
             pendingSpotlightHotkeyChoice = choice
             if notify { notifySpotlightHotkeyFailure(choice, conflict: Self.systemSpotlightConflict(for: choice)) }
@@ -718,13 +730,15 @@ extension KeyboardController {
 
     private func notifySpotlightHotkeyFailure(_ choice: SpotlightHotkeyChoice, conflict: SystemHotkeyConflict?) {
         let reason: String
-        switch conflict {
-        case .spotlight:
-            reason = localizedString("Disable Command+Space for Spotlight in Keyboard Shortcuts, then select it again.")
-        case .inputSource:
-            reason = localizedString("Disable Control+Space for input source switching in Keyboard Shortcuts, then select it again.")
-        case nil:
+        if conflict == nil {
             reason = localizedString("The shortcut is already in use by another application or macOS.")
+        } else {
+            switch choice {
+            case .control:
+                reason = localizedString("Disable Control+Space for Spotlight and input source switching in Keyboard Shortcuts, then select it again.")
+            case .command:
+                reason = localizedString("Disable Command+Space for Spotlight and input source switching in Keyboard Shortcuts, then select it again.")
+            }
         }
         NotificationService.shared.send(
             title: String(format: localizedString("Couldn't use %@"), choice.title),
@@ -737,18 +751,21 @@ extension KeyboardController {
     }
 
     nonisolated static func systemSpotlightConflict(for choice: SpotlightHotkeyChoice, defaults: UserDefaults? = UserDefaults(suiteName: "com.apple.symbolichotkeys")) -> SystemHotkeyConflict? {
-        let conflict: SystemHotkeyConflict = choice == .control ? .inputSource : .spotlight
-        let key = choice == .control ? "60" : "64"
-        guard let hotkeys = defaults?.dictionary(forKey: "AppleSymbolicHotKeys"),
-              let entry = hotkeys[key] as? [String: Any],
-              (entry["enabled"] as? NSNumber)?.boolValue == true,
-              let value = entry["value"] as? [String: Any],
-              let parameters = value["parameters"] as? [NSNumber],
-              parameters.count >= 3,
-              parameters[1].intValue == kVK_Space
-        else { return nil }
-        let expected = choice == .control ? 1_048_576 : 262_144
-        return parameters[2].intValue == expected ? conflict : nil
+        let expected = choice == .control ? 262_144 : 1_048_576
+        let entries: [(key: String, conflict: SystemHotkeyConflict)] = [("64", .spotlight), ("60", .inputSource)]
+        guard let hotkeys = defaults?.dictionary(forKey: "AppleSymbolicHotKeys") else { return nil }
+        for entry in entries {
+            guard let raw = hotkeys[entry.key] as? [String: Any],
+                  (raw["enabled"] as? NSNumber)?.boolValue == true,
+                  let value = raw["value"] as? [String: Any],
+                  let parameters = value["parameters"] as? [NSNumber],
+                  parameters.count >= 3,
+                  parameters[1].intValue == kVK_Space,
+                  parameters[2].intValue == expected
+            else { continue }
+            return entry.conflict
+        }
+        return nil
     }
 }
 
