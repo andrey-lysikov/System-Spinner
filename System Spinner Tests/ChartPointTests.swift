@@ -6,52 +6,30 @@ import Testing
 
 @Suite("Chart series")
 struct ChartPointTests {
-    @Test("A short history is kept as is")
-    func shortHistory() {
+    @Test("Unthinned histories preserve their values and time indexes")
+    func unthinnedHistories() {
         let history = [1.0, 5.0, 3.0]
         let series = ChartPoint.series(from: history, limit: 10)
-
         #expect(series.count == 3)
         #expect(series.map(\.usage) == history)
         #expect(series.map(\.time) == [0, 1, 2])
-    }
-
-    @Test("An empty history gives an empty series")
-    func emptyHistory() {
         #expect(ChartPoint.series(from: [], limit: 100).isEmpty)
+        #expect(ChartPoint.series(from: history, limit: 0).count == history.count)
     }
 
-    @Test("A long history is thinned down to the limit")
+    @Test("Thinning bounds the count, preserves peaks and sequential time")
     func thinning() {
         let history = (0 ..< 900).map(Double.init)
         let series = ChartPoint.series(from: history, limit: 180)
-
         #expect(series.count <= 180)
         #expect(!series.isEmpty)
-    }
 
-    @Test("Peaks survive the thinning")
-    func keepsPeaks() {
         // A spike in the middle of a quiet stretch is what the chart is for.
-        var history = [Double](repeating: 1, count: 100)
-        history[42] = 99
+        var peaked = [Double](repeating: 1, count: 100)
+        peaked[42] = 99
+        #expect(ChartPoint.series(from: peaked, limit: 10).map(\.usage).max() == 99)
 
-        let series = ChartPoint.series(from: history, limit: 10)
-
-        #expect(series.map(\.usage).max() == 99)
-    }
-
-    @Test("Time index stays sequential after thinning")
-    func sequentialTime() {
-        let series = ChartPoint.series(from: (0 ..< 500).map(Double.init), limit: 50)
-
-        #expect(series.map(\.time) == Array(0 ..< series.count))
-    }
-
-    @Test("A non-positive limit leaves the history untouched")
-    func zeroLimit() {
-        let history = [1.0, 2.0, 3.0]
-
-        #expect(ChartPoint.series(from: history, limit: 0).count == history.count)
+        let sequential = ChartPoint.series(from: (0 ..< 500).map(Double.init), limit: 50)
+        #expect(sequential.map(\.time) == Array(0 ..< sequential.count))
     }
 }

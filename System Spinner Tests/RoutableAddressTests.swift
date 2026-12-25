@@ -16,25 +16,17 @@ struct RoutableAddressTests {
         return withUnsafeBytes(of: address) { Array($0) }
     }
 
-    @Test("An address on a real network counts")
-    func realAddressesCount() {
+    @Test("Real networks count while loopback and link-local do not")
+    func routability() {
         #expect(NetworkMonitor.isRoutable(ipv4: ipv4(192, 168, 1, 40)))
         #expect(NetworkMonitor.isRoutable(ipv4: ipv4(172, 30, 212, 2)))
         #expect(NetworkMonitor.isRoutable(ipv4: ipv4(8, 8, 8, 8)))
         // Unique-local: private, but the address the machine really has.
         #expect(NetworkMonitor.isRoutable(ipv6: ipv6("fd6e:68b1:7040:4ce7::1")))
         #expect(NetworkMonitor.isRoutable(ipv6: ipv6("2a00:1450:4001:800::200e")))
-    }
-
-    @Test("Loopback is not an address the machine can be reached at")
-    func loopbackDoesNotCount() {
         #expect(!NetworkMonitor.isRoutable(ipv4: ipv4(127, 0, 0, 1)))
         #expect(!NetworkMonitor.isRoutable(ipv4: ipv4(127, 44, 3, 9)))
         #expect(!NetworkMonitor.isRoutable(ipv6: ipv6("::1")))
-    }
-
-    @Test("Link-local is what is left when the network is gone")
-    func linkLocalDoesNotCount() {
         // macOS keeps awdl0, llw0 and the utun tunnels running with nothing but
         // these, so taking one would report an address where there is none.
         #expect(!NetworkMonitor.isRoutable(ipv6: ipv6("fe80::1875:5aff:fe96:cedc")))

@@ -11,43 +11,30 @@ private let terabyte = gigabyte * kilobyte
 
 @Suite("Network throughput")
 struct ThroughputTests {
-    @Test("Bytes below a megabyte are shown in kilobytes")
-    func kilobytes() {
-        let throughput = Throughput(bytesPerSecond: 2 * kilobyte)
-
-        #expect(throughput.unit == .kilobytes)
-        #expect(throughput.value == 2)
-    }
-
-    @Test("Zero traffic stays in kilobytes")
-    func zero() {
+    @Test("Units and displayed values follow the byte rate")
+    func formatting() {
+        let kilobytes = Throughput(bytesPerSecond: 2 * kilobyte)
+        #expect(kilobytes.unit == .kilobytes)
+        #expect(kilobytes.value == 2)
         #expect(Throughput.zero.unit == .kilobytes)
         #expect(Throughput.zero.value == 0)
-    }
-
-    @Test("Unit follows the amount of traffic", arguments: [
-        (1.0, Throughput.Unit.kilobytes),
-        (kilobyte, .kilobytes),
-        (megabyte, .megabytes),
-        (gigabyte, .gigabytes),
-        (terabyte, .terabytes),
-    ])
-    func unitForAmount(bytes: Double, expected: Throughput.Unit) {
-        #expect(Throughput(bytesPerSecond: bytes).unit == expected)
-    }
-
-    @Test("Value is scaled down to the chosen unit")
-    func scaling() {
-        let throughput = Throughput(bytesPerSecond: 3 * megabyte)
-
-        #expect(throughput.unit == .megabytes)
-        #expect(throughput.value == 3)
+        for (bytes, expected) in [
+            (1.0, Throughput.Unit.kilobytes),
+            (kilobyte, .kilobytes),
+            (megabyte, .megabytes),
+            (gigabyte, .gigabytes),
+            (terabyte, .terabytes),
+        ] {
+            #expect(Throughput(bytesPerSecond: bytes).unit == expected)
+        }
+        let megabytes = Throughput(bytesPerSecond: 3 * megabyte)
+        #expect(megabytes.unit == .megabytes)
+        #expect(megabytes.value == 3)
     }
 
     @Test("Raw byte rate is kept as given")
     func keepsRawRate() {
         let throughput = Throughput(bytesPerSecond: 1536)
-
         #expect(throughput.bytesPerSecond == 1536)
         #expect(throughput.value == 1.5)
     }

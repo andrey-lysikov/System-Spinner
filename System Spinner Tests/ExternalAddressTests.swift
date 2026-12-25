@@ -11,42 +11,25 @@ struct ExternalAddressTests {
         NetworkMonitor.parseExternalAddress(from: Data(html.utf8))
     }
 
-    @Test("Address is taken from the checkip response")
-    func realResponse() {
+    @Test("IPv4 and IPv6 addresses are extracted and trimmed")
+    func validResponses() {
         let html = "<html><head><title>Current IP Check</title></head>"
             + "<body>Current IP Address: 203.0.113.42</body></html>"
-
         #expect(parse(html) == "203.0.113.42")
-    }
-
-    @Test("Surrounding whitespace is trimmed")
-    func trimsWhitespace() {
         #expect(parse("Current IP Address:   198.51.100.7 </body>") == "198.51.100.7")
-    }
-
-    @Test("IPv6 addresses survive the parsing")
-    func ipv6() {
         #expect(parse("Current IP Address: 2001:db8::1</body>") == "2001:db8::1")
     }
 
-    @Test("Responses without the marker yield nothing", arguments: [
-        "<html><body>Service unavailable</body></html>",
-        "",
-        "Current IP: 203.0.113.42",
-    ])
-    func missingMarker(html: String) {
-        #expect(parse(html) == nil)
-    }
-
-    @Test("An empty address is treated as no address")
-    func emptyAddress() {
-        #expect(parse("Current IP Address: </body>") == nil)
-    }
-
-    @Test("Binary junk does not crash the parser")
-    func binaryData() {
-        let data = Data([0xFF, 0xFE, 0x00, 0x01])
-
-        #expect(NetworkMonitor.parseExternalAddress(from: data) == nil)
+    @Test("Missing markers, empty addresses and binary data yield nothing")
+    func invalidResponses() {
+        for html in [
+            "<html><body>Service unavailable</body></html>",
+            "",
+            "Current IP: 203.0.113.42",
+            "Current IP Address: </body>",
+        ] {
+            #expect(parse(html) == nil)
+        }
+        #expect(NetworkMonitor.parseExternalAddress(from: Data([0xFF, 0xFE, 0x00, 0x01])) == nil)
     }
 }
