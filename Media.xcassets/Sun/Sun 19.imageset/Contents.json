@@ -3,6 +3,16 @@
     {
       "filename" : "Sun 19.png",
       "idiom" : "universal"
+    },
+    {
+      "appearances" : [
+        {
+          "appearance" : "luminosity",
+          "value" : "dark"
+        }
+      ],
+      "filename" : "Sun 19 Dark.png",
+      "idiom" : "universal"
     }
   ],
   "info" : {

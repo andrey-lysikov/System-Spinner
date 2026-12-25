@@ -505,7 +505,7 @@ enum SkyIcon {
             drawCloudGlyph(in: cloud, precipitating: precipitating, color: tint)
             switch state.weather {
             case .rainy:
-                drops(under: cloud, progress: progress).fill()
+                drops(under: cloud, progress: progress).stroke()
             case .snowy:
                 snowflakes(under: cloud, progress: progress).stroke()
             case .clear, .cloudy:
@@ -514,8 +514,8 @@ enum SkyIcon {
         } else {
             switch state.weather {
             case .rainy:
-                rgb(0.45, 0.70, 0.95).setFill()
-                drops(under: cloud, progress: progress).fill()
+                rgb(0.45, 0.70, 0.95).setStroke()
+                drops(under: cloud, progress: progress).stroke()
             case .snowy:
                 rgb(0.75, 0.88, 1).setStroke()
                 snowflakes(under: cloud, progress: progress).stroke()
@@ -528,6 +528,12 @@ enum SkyIcon {
 
     private static func rgb(_ red: CGFloat, _ green: CGFloat, _ blue: CGFloat, _ alpha: CGFloat = 1) -> NSColor {
         NSColor(srgbRed: red, green: green, blue: blue, alpha: alpha)
+    }
+
+    private static func adaptive(_ light: NSColor, _ dark: NSColor) -> NSColor {
+        NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+        }
     }
 
     private static func litPath(disc: NSRect, phase: Double) -> NSBezierPath? {
@@ -559,18 +565,17 @@ enum SkyIcon {
     }
 
     private static func drawMoon(in rect: NSRect, phase: Double, turn: CGFloat) {
-        let radius = rect.width * 0.46
+        let radius = rect.width * 0.25
         let disc = NSRect(x: rect.midX - radius, y: rect.midY - radius, width: radius * 2, height: radius * 2)
 
-        rgb(0.30, 0.33, 0.40, 0.55).setFill()
+        adaptive(rgb(0.30, 0.33, 0.40, 0.28), rgb(0.82, 0.85, 0.89, 0.18)).setFill()
         NSBezierPath(ovalIn: disc).fill()
 
         guard let lit = litPath(disc: disc, phase: phase) else { return }
         NSGraphicsContext.saveGraphicsState()
         lit.addClip()
-
-        NSGradient(starting: rgb(0.97, 0.97, 0.95), ending: rgb(0.74, 0.75, 0.77))?
-            .draw(in: NSBezierPath(ovalIn: disc), relativeCenterPosition: NSPoint(x: -0.25, y: 0.3))
+        adaptive(rgb(0.61, 0.66, 0.72), rgb(0.70, 0.75, 0.82)).setFill()
+        NSBezierPath(ovalIn: disc).fill()
 
         NSGraphicsContext.saveGraphicsState()
         let rotation = NSAffineTransform()
@@ -579,41 +584,19 @@ enum SkyIcon {
         rotation.translateX(by: -disc.midX, yBy: -disc.midY)
         rotation.concat()
 
-        let maria: [(x: CGFloat, y: CGFloat, r: CGFloat)] = [
-            (-0.28, 0.32, 0.26), (-0.12, 0.40, 0.14), (0.10, 0.34, 0.16), (0.24, 0.10, 0.20), (0.12, 0.02, 0.12),
-            (0.58, 0.28, 0.13), (-0.52, 0.05, 0.22), (-0.45, -0.22, 0.18), (-0.30, 0.00, 0.14),
-            (-0.12, -0.32, 0.13), (0.40, -0.18, 0.13), (0.05, 0.18, 0.10),
-        ]
-        let blur = NSShadow()
-        blur.shadowBlurRadius = radius * 0.10
-        blur.shadowOffset = .zero
-        blur.shadowColor = rgb(0.42, 0.44, 0.48, 0.9)
-        blur.set()
-        rgb(0.55, 0.57, 0.60, 0.42).setFill()
-        for mare in maria {
+        adaptive(rgb(0.25, 0.28, 0.33, 0.10), rgb(0.12, 0.14, 0.17, 0.12)).setFill()
+        for mare in [(x: -0.25, y: 0.20, r: 0.20), (x: 0.28, y: -0.18, r: 0.13)] {
             NSBezierPath(ovalIn: NSRect(x: disc.midX + (mare.x - mare.r) * radius,
-                                        y: disc.midY + (mare.y - mare.r * 0.85) * radius,
-                                        width: 2 * mare.r * radius, height: 1.7 * mare.r * radius)).fill()
+                                        y: disc.midY + (mare.y - mare.r) * radius,
+                                        width: 2 * mare.r * radius, height: 2 * mare.r * radius)).fill()
         }
-        NSShadow().set()
-
-        let tycho = radius * 0.06
-        rgb(1, 1, 1, 0.55).setFill()
-        NSBezierPath(ovalIn: NSRect(x: disc.midX - radius * 0.15 - tycho, y: disc.midY - radius * 0.62 - tycho,
-                                    width: tycho * 2, height: tycho * 2)).fill()
         NSGraphicsContext.restoreGraphicsState()
-
-        // Limb darkening: a soft rim.
-        NSGradient(colors: [rgb(0, 0, 0, 0), rgb(0, 0, 0, 0), rgb(0.2, 0.22, 0.28, 0.35)],
-                   atLocations: [0, 0.75, 1], colorSpace: .sRGB)?
-            .draw(in: NSBezierPath(ovalIn: disc), relativeCenterPosition: .zero)
-
         NSGraphicsContext.restoreGraphicsState()
     }
 
     private static func drawMoonGlyph(in rect: NSRect, phase: Double) {
         let size = rect.width
-        let radius = size * 0.36
+        let radius = size * 0.25
         let stroke = max(0.5, size / 14)
         let disc = NSRect(x: rect.midX - radius, y: rect.midY - radius, width: radius * 2, height: radius * 2)
         let outline = NSBezierPath(ovalIn: disc)
@@ -624,28 +607,32 @@ enum SkyIcon {
     }
 
     private static func cloudPath(in box: NSRect) -> NSBezierPath {
-        let path = NSBezierPath(roundedRect: NSRect(x: box.minX + 0.04 * box.width, y: box.minY,
-                                                    width: 0.92 * box.width, height: 0.5 * box.height),
-                                xRadius: 0.25 * box.height, yRadius: 0.25 * box.height)
-        for (x, y, r) in [(0.26, 0.50, 0.20), (0.52, 0.62, 0.27), (0.78, 0.46, 0.18)] as [(CGFloat, CGFloat, CGFloat)] {
-            path.append(NSBezierPath(ovalIn: NSRect(x: box.minX + (x - r) * box.width, y: box.minY + y * box.height - r * box.width,
-                                                    width: 2 * r * box.width, height: 2 * r * box.width)))
+        func point(_ x: CGFloat, _ y: CGFloat) -> NSPoint {
+            NSPoint(x: box.minX + box.width * x, y: box.minY + box.height * y)
         }
-        path.windingRule = .nonZero
+        let path = NSBezierPath()
+        path.move(to: point(0.18, 0.18))
+        path.line(to: point(0.78, 0.18))
+        path.curve(to: point(0.93, 0.40), controlPoint1: point(0.90, 0.18), controlPoint2: point(0.97, 0.25))
+        path.curve(to: point(0.82, 0.62), controlPoint1: point(0.94, 0.55), controlPoint2: point(0.90, 0.64))
+        path.curve(to: point(0.56, 0.88), controlPoint1: point(0.80, 0.82), controlPoint2: point(0.70, 0.94))
+        path.curve(to: point(0.32, 0.65), controlPoint1: point(0.42, 0.94), controlPoint2: point(0.30, 0.82))
+        path.curve(to: point(0.08, 0.42), controlPoint1: point(0.17, 0.66), controlPoint2: point(0.03, 0.57))
+        path.curve(to: point(0.18, 0.18), controlPoint1: point(0.03, 0.28), controlPoint2: point(0.08, 0.18))
+        path.close()
         return path
     }
 
     private static func drops(under box: NSRect, progress: CGFloat) -> NSBezierPath {
         let path = NSBezierPath()
         let size = box.width * 0.09
+        path.lineWidth = max(0.75, box.width * 0.035)
+        path.lineCapStyle = .round
         for (x, lag) in [(0.25, 0.0), (0.52, 1.0 / 3), (0.78, 2.0 / 3)] as [(CGFloat, CGFloat)] {
             let fall = (progress + lag).truncatingRemainder(dividingBy: 1)
             let centre = NSPoint(x: box.minX + x * box.width, y: box.minY + box.height * (0.05 - 0.55 * fall))
-            path.append(NSBezierPath(ovalIn: NSRect(x: centre.x - size / 2, y: centre.y - size / 2, width: size, height: size)))
-            path.move(to: NSPoint(x: centre.x - size / 2, y: centre.y + size * 0.1))
-            path.line(to: NSPoint(x: centre.x, y: centre.y + size * 1.1))
-            path.line(to: NSPoint(x: centre.x + size / 2, y: centre.y + size * 0.1))
-            path.close()
+            path.move(to: centre)
+            path.line(to: NSPoint(x: centre.x - size * 0.3, y: centre.y - size))
         }
         return path
     }
@@ -672,21 +659,18 @@ enum SkyIcon {
 
     private static func drawCloud(in box: NSRect, precipitating: Bool) {
         let shape = cloudPath(in: box)
-
-        (precipitating ? rgb(0.30, 0.32, 0.36) : rgb(0.45, 0.66, 0.86)).setStroke()
-        shape.lineWidth = max(1, box.width * 0.12)
+        let fill = precipitating
+            ? adaptive(rgb(0.90, 0.91, 0.93), rgb(0.22, 0.24, 0.28))
+            : adaptive(rgb(0.96, 0.97, 0.98), rgb(0.16, 0.17, 0.20))
+        fill.setFill()
+        shape.fill()
+        let outline = precipitating
+            ? adaptive(rgb(0.25, 0.28, 0.33), rgb(0.82, 0.85, 0.89))
+            : adaptive(rgb(0.42, 0.45, 0.50), rgb(0.65, 0.68, 0.73))
+        outline.setStroke()
+        shape.lineWidth = max(0.75, box.width * 0.055)
+        shape.lineJoinStyle = .round
         shape.stroke()
-
-        let gradient = precipitating
-            ? NSGradient(starting: rgb(0.66, 0.69, 0.73), ending: rgb(0.52, 0.55, 0.60))
-            : NSGradient(starting: rgb(1, 1, 1), ending: rgb(0.80, 0.89, 0.97))
-        gradient?.draw(in: shape, angle: -90)
-
-        rgb(1, 1, 1, precipitating ? 0.35 : 0.9).setFill()
-        for (x, y, w, h) in [(0.40, 0.72, 0.18, 0.12), (0.14, 0.40, 0.14, 0.12)] as [(CGFloat, CGFloat, CGFloat, CGFloat)] {
-            NSBezierPath(ovalIn: NSRect(x: box.minX + x * box.width, y: box.minY + y * box.height,
-                                        width: w * box.width, height: h * box.height)).fill()
-        }
     }
 
     private static func drawCloudGlyph(in box: NSRect, precipitating: Bool, color: NSColor) {
@@ -705,12 +689,6 @@ enum SkyIcon {
         shape.stroke()
         if precipitating {
             shape.fill()
-        } else {
-            // The inner half of the stroke would trace the overlapping bumps: clear it away.
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current?.compositingOperation = .clear
-            shape.fill()
-            NSGraphicsContext.restoreGraphicsState()
         }
     }
 }
