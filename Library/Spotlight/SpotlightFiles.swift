@@ -9,32 +9,23 @@ struct SpotlightMetadataRecord: Sendable {
     let fileName: String
     let displayName: String
     let kind: String
-    let contentType: String
     let size: Int64?
     let date: Date?
-    let sender: String
-    let subject: String
 
     init(
         path: String,
         fileName: String = "",
         displayName: String = "",
         kind: String = "",
-        contentType: String = "",
         size: Int64? = nil,
-        date: Date? = nil,
-        sender: String = "",
-        subject: String = ""
+        date: Date? = nil
     ) {
         self.path = path
         self.fileName = fileName
         self.displayName = displayName
         self.kind = kind
-        self.contentType = contentType
         self.size = size
         self.date = date
-        self.sender = sender
-        self.subject = subject
     }
 
     init(atPath path: String) {
@@ -47,103 +38,9 @@ struct SpotlightMetadataRecord: Sendable {
             fileName: url.lastPathComponent,
             displayName: values?.localizedName ?? url.lastPathComponent,
             kind: values?.contentType?.localizedDescription ?? "",
-            contentType: values?.contentType?.identifier ?? "",
             size: values?.fileSize.map(Int64.init),
             date: values?.contentModificationDate
         )
-    }
-
-    init(item: NSMetadataItem) {
-        func string(_ key: String) -> String {
-            if let value = item.value(forAttribute: key) as? String { return value }
-            if let values = item.value(forAttribute: key) as? [String] { return values.joined(separator: ", ") }
-            return ""
-        }
-        path = string(NSMetadataItemPathKey)
-        fileName = string(NSMetadataItemFSNameKey)
-        displayName = string(NSMetadataItemDisplayNameKey)
-        kind = string(NSMetadataItemKindKey)
-        contentType = string(NSMetadataItemContentTypeKey)
-        size = (item.value(forAttribute: NSMetadataItemFSSizeKey) as? NSNumber)?.int64Value
-        date = item.value(forAttribute: NSMetadataItemFSContentChangeDateKey) as? Date
-        sender = string(NSMetadataItemAuthorsKey)
-        subject = string(NSMetadataItemTitleKey)
-    }
-}
-
-@MainActor
-enum SpotlightMetadataQueryRunner {
-    private final class Session: @unchecked Sendable {
-        let query = NSMetadataQuery()
-        var observers: [NSObjectProtocol] = []
-        var continuation: CheckedContinuation<[SpotlightMetadataRecord], Never>?
-        var finished = false
-    }
-
-    static func run(
-        predicate: NSPredicate,
-        scopes: [Any] = [NSMetadataQueryLocalComputerScope],
-        timeout: TimeInterval = 8,
-        maxResults: Int = 200
-    ) async throws -> [SpotlightMetadataRecord] {
-        try Task.checkCancellation()
-        let session = Session()
-        session.query.predicate = predicate
-        session.query.searchScopes = scopes
-        session.query.sortDescriptors = [
-            NSSortDescriptor(key: NSMetadataItemFSContentChangeDateKey, ascending: false)
-        ]
-
-        let records = await withTaskCancellationHandler {
-            await withCheckedContinuation { (continuation: CheckedContinuation<[SpotlightMetadataRecord], Never>) in
-                session.continuation = continuation
-                let observer = NotificationCenter.default.addObserver(
-                    forName: .NSMetadataQueryDidFinishGathering,
-                    object: session.query,
-                    queue: .main
-                ) { _ in
-                    MainActor.assumeIsolated {
-                        finish(session, maxResults: maxResults)
-                    }
-                }
-                session.observers.append(observer)
-                session.query.start()
-                DispatchQueue.main.asyncAfter(deadline: .now() + max(0.5, timeout)) {
-                    MainActor.assumeIsolated {
-                        finish(session, maxResults: maxResults)
-                    }
-                }
-            }
-        } onCancel: {
-            Task { @MainActor in
-                finish(session, maxResults: 0)
-            }
-        }
-
-        if Task.isCancelled { return [] }
-        return records
-    }
-
-    private static func finish(_ session: Session, maxResults: Int) {
-        guard !session.finished else { return }
-        session.finished = true
-        session.query.stop()
-        for observer in session.observers {
-            NotificationCenter.default.removeObserver(observer)
-        }
-        session.observers.removeAll()
-
-        let records: [SpotlightMetadataRecord]
-        if maxResults > 0 {
-            records = session.query.results.prefix(maxResults).compactMap { object -> SpotlightMetadataRecord? in
-                guard let item = object as? NSMetadataItem else { return nil }
-                return SpotlightMetadataRecord(item: item)
-            }
-        } else {
-            records = []
-        }
-        session.continuation?.resume(returning: records)
-        session.continuation = nil
     }
 }
 
@@ -156,7 +53,6 @@ enum SpotlightFileAccess {
     }
 }
 
-@MainActor
 final class SpotlightFilesSource: SpotlightSearchSource {
     let source: SpotlightSource = .files
 
@@ -189,13 +85,12 @@ final class SpotlightFilesSource: SpotlightSearchSource {
     }
 
     static func results(from output: String) -> [SpotlightResult] {
-        output.split(separator: "\n").map(String.init).filter { $0.hasPrefix("/") }.compactMap { path in
+        output.split(separator: "\n").map(String.init).filter { $0.hasPrefix("/") }.map { path in
             makeResult(from: SpotlightMetadataRecord(atPath: path))
         }
     }
 
-    static func makeResult(from record: SpotlightMetadataRecord) -> SpotlightResult? {
-        guard !record.path.isEmpty else { return nil }
+    static func makeResult(from record: SpotlightMetadataRecord) -> SpotlightResult {
         let url = URL(fileURLWithPath: record.path)
         let title = SpotlightFormatting.nonEmpty(record.displayName)
             ?? SpotlightFormatting.nonEmpty(record.fileName)

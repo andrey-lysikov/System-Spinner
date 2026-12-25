@@ -114,8 +114,7 @@ extension SpotlightSource {
     }
 }
 
-@MainActor
-protocol SpotlightSearchSource {
+protocol SpotlightSearchSource: Sendable {
     var source: SpotlightSource { get }
     func search(query: String, limit: Int) async throws -> [SpotlightResult]
 }

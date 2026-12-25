@@ -278,6 +278,21 @@ struct SpotlightSourcesTests {
         #expect(SpotlightJXA.literal(query) != query)
     }
 
+    @Test("Mail results collapse duplicate message IDs")
+    func mailResultsCollapseDuplicateMessageIDs() {
+        let hits = [
+            SpotlightMailHit(id: "123", subject: "First", sender: "Alice", mailbox: "Inbox", date: nil),
+            SpotlightMailHit(id: "123", subject: "Duplicate", sender: "Alice", mailbox: "Archive", date: nil),
+            SpotlightMailHit(id: "124", subject: "Second", sender: "Bob", mailbox: "Inbox", date: nil),
+        ]
+
+        let results = SpotlightMailSource.makeResults(from: hits)
+        #expect(results.map(\.id) == ["123", "124"])
+        #expect(results.map(\.title) == ["First", "Second"])
+        let panelIDs = results.map { SpotlightPanelItem.result($0).id }
+        #expect(Set(panelIDs).count == panelIDs.count)
+    }
+
     @Test("File metadata mapping and Mail JXA filters and mapping")
     func fileAndMailMapping() throws {
         #expect(SpotlightFilesSource.nameArguments(for: "re\"port") == ["-name", "re\"port"])
@@ -328,6 +343,12 @@ struct SpotlightSourcesTests {
         #expect(rangedMail.contains(String(Int(nextDay.timeIntervalSince1970 * 1000))))
         #expect(rangedMail.contains("filter ? mailbox.messages.whose(filter) : mailbox.messages"))
 
+        for application in ["Mail", "Notes", "Terminal"] {
+            let probe = SpotlightPermissions.automationProbeScript(application: application)
+            #expect(probe.contains("Application(\(SpotlightJXA.literal(application)))"))
+            #expect(probe.contains("target.name()"))
+        }
+
         let openMail = try #require(SpotlightMailSource.openScript(id: "123"))
         #expect(openMail.contains("const wanted = 123;"))
         #expect(openMail.contains("M.open(found[0])"))
@@ -343,13 +364,13 @@ struct SpotlightSourcesTests {
             size: 2048, date: Date(timeIntervalSince1970: 1_700_000_000)
         )
         let fileItem = SpotlightFilesSource.makeResult(from: fileRecord)
-        #expect(fileItem?.kind == .file)
-        #expect(fileItem?.title == "Report")
-        #expect(fileItem?.subtitle == "~/Documents/report.pdf")
-        #expect(fileItem?.detail.contains("PDF Document") == true)
-        #expect(fileItem?.url?.isFileURL == true)
-        #expect(fileItem?.actionURL == fileItem?.url)
-        #expect(fileItem?.preview == fileItem?.url.map { .file($0) })
+        #expect(fileItem.kind == .file)
+        #expect(fileItem.title == "Report")
+        #expect(fileItem.subtitle == "~/Documents/report.pdf")
+        #expect(fileItem.detail.contains("PDF Document"))
+        #expect(fileItem.url?.isFileURL == true)
+        #expect(fileItem.actionURL == fileItem.url)
+        #expect(fileItem.preview == fileItem.url.map { .file($0) })
 
         let mailDate = Date(timeIntervalSince1970: 1_700_000_500)
         let batchJSON = #"{"total": 42, "hits": [{"id": "m1", "subject": "Quarterly report", "sender": "Alice <alice@example.com>", "mailbox": "Inbox", "date": "2023-11-14T22:21:40Z"}]}"#

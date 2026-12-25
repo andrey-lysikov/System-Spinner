@@ -340,7 +340,7 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate, QLPreviewPanel
         window.onSubmit = { [weak self] in self?.viewModel.performSelected() }
         window.onMoveSelection = { [weak self] delta in self?.viewModel.moveSelection(by: delta) }
         window.onSpace = { [weak self] in self?.handlePreviewKey() ?? false }
-        window.onRevealInFinder = { [weak self] in self?.revealSelectedInFinder() }
+        window.onRevealInFinder = { [weak self] in self?.viewModel.performSelected(revealInFinder: true) }
 
         let root = SpotlightView(
             viewModel: viewModel,
@@ -613,10 +613,6 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate, QLPreviewPanel
     private func refocusComposer() {
         window?.makeKey()
         viewModel.requestFocus()
-    }
-
-    private func revealSelectedInFinder() {
-        viewModel.performSelected(revealInFinder: true)
     }
 
     nonisolated func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int {

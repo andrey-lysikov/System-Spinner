@@ -21,7 +21,6 @@ struct SpotlightMailBatch: Sendable {
     let hits: [SpotlightMailHit]
 }
 
-@MainActor
 final class SpotlightMailSource: SpotlightSearchSource {
     let source: SpotlightSource = .mail
     nonisolated static let detailFetchLimit = 200
@@ -190,7 +189,7 @@ final class SpotlightMailSource: SpotlightSearchSource {
     func search(query: String, limit: Int, date: Date?) async throws -> [SpotlightResult] {
         guard limit > 0 else { return [] }
         let batch = try await searchMail(query: query, date: date, limit: limit)
-        return batch.hits.prefix(limit).map { Self.makeResult(from: $0) }
+        return Array(Self.makeResults(from: batch.hits).prefix(limit))
     }
 
     func searchMail(
@@ -241,6 +240,15 @@ final class SpotlightMailSource: SpotlightSearchSource {
             return SpotlightMailBatch(total: payload.total, hits: payload.hits)
         }
         throw SpotlightOperationError(message: SpotlightJXA.failure(output, app: "Mail"))
+    }
+
+    static func makeResults(from hits: [SpotlightMailHit]) -> [SpotlightResult] {
+        var seen = Set<String>()
+        return hits.compactMap { hit in
+            let result = makeResult(from: hit)
+            guard seen.insert(result.id).inserted else { return nil }
+            return result
+        }
     }
 
     static func makeResult(from hit: SpotlightMailHit) -> SpotlightResult {

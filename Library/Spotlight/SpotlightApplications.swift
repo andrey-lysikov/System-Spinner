@@ -41,18 +41,19 @@ final class SpotlightApplicationIndex {
         let forms = SpotlightLanguageParser.queryForms(trimmed).map { fold($0) }
         guard !folded.isEmpty else { return nil }
         let candidates = applications.compactMap { app -> (Int, SpotlightApplication)? in
-            let names = [app.name] + aliases(for: app.name)
+            let names = [app.name] + (Self.aliases[app.name] ?? [])
             var rank: Int?
             for name in names {
                 let candidate = fold(name)
                 let linguisticCandidate = SpotlightLanguageParser.foldedSearchText(name)
+                let initials = candidate.split(separator: " ").compactMap(\.first).map(String.init).joined()
                 for form in forms {
                     if candidate == form || linguisticCandidate == form { rank = min(rank ?? 100, 0) }
                     else if candidate.hasPrefix(form) || linguisticCandidate.hasPrefix(form) {
                         rank = min(rank ?? 100, 1)
                     } else if candidate.split(separator: " ").contains(where: { $0.hasPrefix(form) }) {
                         rank = min(rank ?? 100, 2)
-                    } else if initials(of: candidate).hasPrefix(form) { rank = min(rank ?? 100, 3) }
+                    } else if initials.hasPrefix(form) { rank = min(rank ?? 100, 3) }
                 }
             }
             return rank.map { ($0, app) }
@@ -77,14 +78,6 @@ final class SpotlightApplicationIndex {
     private func fold(_ value: String) -> String {
         value.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
             .replacingOccurrences(of: "ё", with: "е").lowercased()
-    }
-
-    private func initials(of name: String) -> String {
-        name.split(separator: " ").compactMap(\.first).map(String.init).joined()
-    }
-
-    private func aliases(for name: String) -> [String] {
-        Self.aliases[name] ?? []
     }
 
     private static let aliases: [String: [String]] = [

@@ -12,7 +12,6 @@ struct SpotlightNoteHit: Decodable, Sendable {
     let score: Double?
 }
 
-@MainActor
 final class SpotlightNotesSource: SpotlightSearchSource {
     let source: SpotlightSource = .notes
     static let previewTextLimit = 4000

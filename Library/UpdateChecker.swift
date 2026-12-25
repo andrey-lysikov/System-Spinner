@@ -33,7 +33,11 @@ final class UpdateChecker {
         guard !installedVersion.isEmpty else { return }
 
         if force {
-            cancelRunningCheck()
+            pendingCheck?.cancel()
+            pendingCheck = nil
+            runningTask?.cancel()
+            runningTask = nil
+            isChecking = false
         } else {
             guard !isChecking else { return }
             if let last = preferences.lastVersionCheck, Calendar.current.isDateInToday(last) { return }
@@ -58,14 +62,6 @@ final class UpdateChecker {
 
         pendingCheck = work
         DispatchQueue.main.asyncAfter(deadline: force ? .now() : .now() + Self.backgroundDelay, execute: work)
-    }
-
-    private func cancelRunningCheck() {
-        pendingCheck?.cancel()
-        pendingCheck = nil
-        runningTask?.cancel()
-        runningTask = nil
-        isChecking = false
     }
 
     private func finish(release: Release?, installed: String, force: Bool) {
