@@ -189,18 +189,21 @@ enum SpotlightTerminalError: LocalizedError, Equatable {
 }
 
 enum SpotlightTerminalLauncher {
+    static func script(_ command: String) -> String {
+        """
+        const terminal = Application('Terminal');
+        if (terminal.running() && terminal.windows.length > 0) {
+            terminal.doScript(\(SpotlightJXA.literal(command)), {nextTo: terminal.windows[0]});
+        } else {
+            terminal.doScript(\(SpotlightJXA.literal(command)));
+        }
+        terminal.activate();
+        return 'ok';
+        """
+    }
+
     static func launch(_ command: String) async throws {
-        let output = try await SpotlightJXA.run(
-            """
-            const terminal = Application('Terminal');
-            terminal.activate();
-            if (terminal.windows.length > 0) {
-                terminal.doScript(\(SpotlightJXA.literal(command)), {nextTo: terminal.windows[0]});
-            } else {
-                terminal.doScript(\(SpotlightJXA.literal(command)));
-            }
-            return 'ok';
-            """)
+        let output = try await SpotlightJXA.run(script(command))
         guard output.hasPrefix("ERROR:") else { return }
         if output.contains("-1743") {
             if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") {

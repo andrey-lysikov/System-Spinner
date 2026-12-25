@@ -124,6 +124,9 @@ struct SpotlightSourcesTests {
         #expect(showScript.contains("Application('Calendar')"))
         #expect(showScript.contains("const uid = \(SpotlightJXA.literal("ev-1"));"))
         #expect(showScript.contains("C.show(events[0])"))
+        let activation = showScript.range(of: "C.activate()")?.lowerBound
+        let calendars = showScript.range(of: "C.calendars()")?.lowerBound
+        #expect(activation != nil && calendars != nil && activation! < calendars!)
         guard case .calendar(let ics) = item.preview else {
             Issue.record("Expected calendar preview")
             return
@@ -140,6 +143,14 @@ struct SpotlightSourcesTests {
         )
         #expect(allDay.contains("DTSTART;VALUE=DATE:"))
         #expect(allDay.contains("DTEND;VALUE=DATE:"))
+    }
+
+    @Test("Calendar show retries a transient missing object error once")
+    func calendarShowRetriesMissingObjectOnce() {
+        #expect(SpotlightCalendarSource.shouldRetryShow(output: "ERROR:-1728:Can't get every calendar", attempt: 0))
+        #expect(!SpotlightCalendarSource.shouldRetryShow(output: "ERROR:-1728:Can't get every calendar", attempt: 1))
+        #expect(!SpotlightCalendarSource.shouldRetryShow(output: "ERROR:-1743:Not authorized", attempt: 0))
+        #expect(!SpotlightCalendarSource.shouldRetryShow(output: "NONE", attempt: 0))
     }
 
     @Test("Recurring events keep only the next upcoming occurrence")

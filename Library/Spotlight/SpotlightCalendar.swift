@@ -360,6 +360,7 @@ final class SpotlightCalendarSource: SpotlightSearchSource {
     static func showScript(uid: String) -> String {
         """
             const C = Application('Calendar');
+            C.activate();
             const uid = \(SpotlightJXA.literal(uid));
             for (const calendar of C.calendars()) {
               try {
@@ -374,21 +375,32 @@ final class SpotlightCalendarSource: SpotlightSearchSource {
             """
     }
 
+    static func shouldRetryShow(output: String, attempt: Int) -> Bool {
+        attempt == 0 && output.hasPrefix("ERROR:") && output.contains("-1728")
+    }
+
     static func showEvent(uid: String) async throws -> Bool {
-        let output: String
-        do {
-            output = try await SpotlightJXA.run(showScript(uid: uid), timeout: 10)
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            if Task.isCancelled { throw CancellationError() }
-            throw SpotlightOperationError(message: SpotlightJXA.failure(error.localizedDescription, app: "Calendar"))
+        for attempt in 0..<2 {
+            let output: String
+            do {
+                output = try await SpotlightJXA.run(showScript(uid: uid), timeout: 10)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                if Task.isCancelled { throw CancellationError() }
+                throw SpotlightOperationError(message: SpotlightJXA.failure(error.localizedDescription, app: "Calendar"))
+            }
+            if shouldRetryShow(output: output, attempt: attempt) {
+                try await Task.sleep(for: .milliseconds(350))
+                continue
+            }
+            if output.hasPrefix("ERROR:") {
+                if output.contains("-1743") { throw SpotlightSearchError.permissionDenied(.calendar) }
+                throw SpotlightOperationError(message: SpotlightJXA.failure(output, app: "Calendar"))
+            }
+            return output.trimmingCharacters(in: .whitespacesAndNewlines) == "OK"
         }
-        if output.hasPrefix("ERROR:") {
-            if output.contains("-1743") { throw SpotlightSearchError.permissionDenied(.calendar) }
-            throw SpotlightOperationError(message: SpotlightJXA.failure(output, app: "Calendar"))
-        }
-        return output.trimmingCharacters(in: .whitespacesAndNewlines) == "OK"
+        return false
     }
 }
 

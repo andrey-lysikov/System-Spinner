@@ -933,6 +933,17 @@ struct SpotlightProcessAndJXATests {
         #expect(error.contains("kaboom"))
     }
 
+    @Test func terminalLaunchRunsCommandBeforeActivation() {
+        let command = "printf 'Terminal test'\nexit"
+        let script = SpotlightTerminalLauncher.script(command)
+        #expect(script.contains("if (terminal.running() && terminal.windows.length > 0)"))
+        #expect(script.contains("terminal.doScript(\(SpotlightJXA.literal(command)), {nextTo: terminal.windows[0]});"))
+        #expect(script.contains("terminal.doScript(\(SpotlightJXA.literal(command)));"))
+        let commandIndex = script.range(of: "terminal.doScript")?.lowerBound
+        let activationIndex = script.range(of: "terminal.activate()")?.lowerBound
+        #expect(commandIndex != nil && activationIndex != nil && commandIndex! < activationIndex!)
+    }
+
     @Test func jxaFailureReturnsLocalizedStringsWithoutPrivacyService() {
         let automation = SpotlightJXA.failure("ERROR:-1743:Not authorized to send Apple events", app: "Notes")
         #expect(automation.contains("Notes"))
