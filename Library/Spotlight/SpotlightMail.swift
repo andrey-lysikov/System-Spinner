@@ -28,13 +28,16 @@ final class SpotlightMailSource: SpotlightSearchSource {
 
     init() {}
 
-    static func searchScript(query: String, limit: Int, date: Date?) -> String {
+    static func searchScript(
+        query: String, limit: Int, date: Date?, endDate: Date? = nil, countOnly: Bool = false
+    ) -> String {
         let count = max(1, min(limit, detailFetchLimit))
         var dateBound = ""
         if let date {
             let calendar = Calendar.current
             let start = calendar.startOfDay(for: date)
-            let end = calendar.date(byAdding: .day, value: 1, to: start) ?? start
+            let lastDay = calendar.startOfDay(for: endDate ?? date)
+            let end = calendar.date(byAdding: .day, value: 1, to: lastDay) ?? lastDay
             dateBound = """
                 dateCond = { dateReceived: { _greaterThanOrEqualTo: new Date(\(Int(start.timeIntervalSince1970 * 1000))),
                   _lessThan: new Date(\(Int(end.timeIntervalSince1970 * 1000))) } };
@@ -55,26 +58,17 @@ final class SpotlightMailSource: SpotlightSearchSource {
               if (textFilter && dateCond) return { _and: [textFilter, dateCond] };
               return textFilter || dateCond;
             })();
-            const CAP = \(Self.detailFetchLimit);
+            const COUNT_ONLY = \(countOnly ? "true" : "false");
+            const WANT = \(count);
+            const sources = [];
             const hits = [];
             let total = 0;
             function visit(mailbox, name, depth) {
-              const found = filter ? mailbox.messages.whose(filter)() : [];
-              total += found.length;
-              for (let i = 0; i < found.length && hits.length < CAP; i++) {
-                try {
-                  const m = found[i];
-                  const received = m.dateReceived();
-                  let msgId = '';
-                  try { msgId = String(m.id() || ''); } catch (e) {}
-                  hits.push({
-                    id: msgId,
-                    subject: String(m.subject() || ''),
-                    sender: String(m.sender() || ''),
-                    mailbox: name,
-                    date: received ? new Date(received).toISOString() : null
-                  });
-                } catch (e) {}
+              const matches = filter ? mailbox.messages.whose(filter) : mailbox.messages;
+              if (COUNT_ONLY) {
+                total += matches.length;
+              } else {
+                sources.push({ matches: matches, index: 0, name: name, message: null, date: '' });
               }
               if (depth < 4) {
                 const children = mailbox.mailboxes();
@@ -85,14 +79,59 @@ final class SpotlightMailSource: SpotlightSearchSource {
                 }
               }
             }
+            function readHead(source) {
+              source.message = null;
+              source.date = '';
+              try {
+                const message = source.matches.at(source.index);
+                const received = message.dateReceived();
+                source.message = message;
+                source.date = received ? new Date(received).toISOString() : '';
+              } catch (e) {}
+            }
+            const SKIPPED_ROOTS = ['journal', 'журнал', 'conversation history', 'rss feeds', 'conflicts',
+              'local failures', 'server failures', 'sync issues', 'tasks', 'notes', 'заметки'];
+            function skippedRoot(name) { return SKIPPED_ROOTS.includes(String(name || '').toLowerCase()); }
             const roots = M.mailboxes();
             for (const root of roots) {
               let rootName = '';
               try { rootName = String(root.name() || ''); } catch (e) {}
-              visit(root, rootName, 0);
+              if (!skippedRoot(rootName)) visit(root, rootName, 0);
             }
-            hits.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-            return JSON.stringify({ total: total, hits: hits.slice(0, \(count)) });
+            const accounts = M.accounts();
+            for (const account of accounts) {
+              let accountName = '';
+              try { accountName = String(account.name() || ''); } catch (e) {}
+              for (const root of account.mailboxes()) {
+                let rootName = '';
+                try { rootName = String(root.name() || ''); } catch (e) {}
+                if (!skippedRoot(rootName)) visit(root, accountName + '/' + rootName, 0);
+              }
+            }
+            if (!COUNT_ONLY) {
+              for (const source of sources) readHead(source);
+              while (hits.length < WANT) {
+                let best = null;
+                for (const source of sources) {
+                  if (source.message && (!best || source.date > best.date)) best = source;
+                }
+                if (!best) break;
+                try {
+                  let msgId = '';
+                  try { msgId = String(best.message.id() || ''); } catch (e) {}
+                  hits.push({
+                    id: msgId,
+                    subject: String(best.message.subject() || ''),
+                    sender: String(best.message.sender() || ''),
+                    mailbox: best.name,
+                    date: best.date || null
+                  });
+                } catch (e) {}
+                best.index += 1;
+                readHead(best);
+              }
+            }
+            return JSON.stringify({ total: total, hits: hits.slice(0, WANT) });
             """
     }
 
@@ -117,6 +156,11 @@ final class SpotlightMailSource: SpotlightSearchSource {
             }
             for (const root of M.mailboxes()) {
               if (visit(root, 0)) return 'OK';
+            }
+            for (const account of M.accounts()) {
+              for (const root of account.mailboxes()) {
+                if (visit(root, 0)) return 'OK';
+              }
             }
             return 'NONE';
             """
@@ -149,19 +193,23 @@ final class SpotlightMailSource: SpotlightSearchSource {
         return batch.hits.prefix(limit).map { Self.makeResult(from: $0) }
     }
 
-    func searchMail(query: String, date: Date?, limit: Int = SpotlightMailSource.detailFetchLimit) async throws
-        -> SpotlightMailBatch
-    {
+    func searchMail(
+        query: String, date: Date?, endDate: Date? = nil,
+        limit: Int = SpotlightMailSource.detailFetchLimit,
+        countOnly: Bool = false, allowEmptyQuery: Bool = false
+    ) async throws -> SpotlightMailBatch {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty || date != nil else { return SpotlightMailBatch(total: 0, hits: []) }
+        guard !trimmed.isEmpty || date != nil || allowEmptyQuery else {
+            return SpotlightMailBatch(total: 0, hits: [])
+        }
         try Task.checkCancellation()
 
         let output: String
         do {
             output = try await SpotlightJXA.run(
                 prelude: SpotlightJXA.textPrelude,
-                Self.searchScript(query: trimmed, limit: limit, date: date),
-                timeout: 30
+                Self.searchScript(query: trimmed, limit: limit, date: date, endDate: endDate, countOnly: countOnly),
+                timeout: 90
             )
         } catch is CancellationError {
             throw CancellationError()

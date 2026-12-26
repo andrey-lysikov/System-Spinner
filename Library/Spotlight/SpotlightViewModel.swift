@@ -116,7 +116,14 @@ final class SpotlightViewModel {
     }
 
     var selectedPreview: SpotlightPreview? { selectedItem?.preview }
-    var showsActivity: Bool { isSearching || actionInFlight }
+    var showsActivity: Bool {
+        if actionInFlight { return true }
+        guard isSearching else { return false }
+        return !items.contains { item in
+            if case .intent(let card) = item { return card.isLoading }
+            return false
+        }
+    }
     var isInputLocked: Bool { commandRun?.isRunning == true }
 
     var copyableCard: SpotlightIntentCard? {
@@ -281,7 +288,7 @@ final class SpotlightViewModel {
             switch intent {
             case .application(let applicationQuery):
                 if preferences.spotlightApplicationsEnabled {
-                    let matches = applicationMatches(for: applicationQuery, limit: 8)
+                    let matches = applicationMatches(for: applicationQuery, limit: 5)
                     if !matches.isEmpty {
                         updateCompletion(for: matches[0], query: applicationQuery)
                         updateItems(matches.map { .application($0) })
@@ -408,7 +415,7 @@ final class SpotlightViewModel {
             let item = SpotlightPanelItem.result(result)
             if seen.insert(item.id).inserted { results.append(item) }
         }
-        let combined = leadingItems + results
+        let combined = Array((leadingItems + results).prefix(5))
         if combined.isEmpty, resolvedBatch.errors.isEmpty, let webFallback {
             startWebSearch(webFallback)
             return
@@ -456,22 +463,31 @@ final class SpotlightViewModel {
                 ? "" : date.formatted(date: .abbreviated, time: .omitted)
             return SpotlightIntentCard(
                 id: "intent-weather", intent: intent, title: localizedString("Weather"),
-                amount: location ?? localizedString("Current location"), result: "…",
-                detail: day, systemImage: "cloud.sun")
-        case .mailSearch(let query, let date, _, _):
-            let label = !query.isEmpty ? query : date?.formatted(date: .abbreviated, time: .omitted) ?? localizedString("Mail")
+                amount: location ?? localizedString("Current location"), result: "",
+                detail: day, systemImage: "cloud.sun", isLoading: true)
+        case .mailSearch(let query, let date, let endDate, _, _):
+            let label: String
+            if !query.isEmpty {
+                label = query
+            } else if let date, let endDate, !Calendar.current.isDate(date, inSameDayAs: endDate) {
+                let start = date.formatted(date: .abbreviated, time: .omitted)
+                let end = endDate.formatted(date: .abbreviated, time: .omitted)
+                label = "\(start) – \(end)"
+            } else {
+                label = date?.formatted(date: .abbreviated, time: .omitted) ?? localizedString("Mail")
+            }
             return SpotlightIntentCard(
                 id: "intent-mail-search", intent: intent, title: localizedString("Mail"),
-                amount: label, result: "…", detail: "", systemImage: "envelope")
+                amount: label, result: "", detail: "", systemImage: "envelope", isLoading: true)
         case .calendarSearch(let query, let date, _):
             let label = !query.isEmpty ? query : date?.formatted(date: .abbreviated, time: .omitted) ?? localizedString("Calendar")
             return SpotlightIntentCard(
                 id: "intent-calendar-search", intent: intent, title: localizedString("Calendar"),
-                amount: label, result: "…", detail: "", systemImage: "calendar")
+                amount: label, result: "", detail: "", systemImage: "calendar", isLoading: true)
         case .webSearch(let query):
             return SpotlightIntentCard(
                 id: "intent-web-search", intent: intent, title: localizedString("Web search"),
-                amount: query, result: "…", detail: "", systemImage: "globe")
+                amount: query, result: "", detail: "", systemImage: "globe", isLoading: true)
         case .timer(let minutes):
             let duration = formatMinutes(minutes)
             return SpotlightIntentCard(
@@ -581,6 +597,7 @@ final class SpotlightViewModel {
                 card.amount = forecast.place
                 card.detail = forecast.detail
                 card.systemImage = forecast.systemImage
+                card.isLoading = false
                 card.copyValue = forecast.copyText
                 self.items[index] = .intent(card)
                 self.isSearching = false
@@ -603,32 +620,28 @@ final class SpotlightViewModel {
         isSearching = true
         let token = generation
         let originalQuery = input
-        let title: String
-        switch intent {
-        case .mailSearch: title = localizedString("Mail")
-        case .calendarSearch: title = localizedString("Calendar")
-        default: title = ""
-        }
         personalTask = Task { [weak self] in
             do {
                 let results: [SpotlightResult]
                 let countOnly: Bool
                 var totalCount: Int?
                 switch intent {
-                case .mailSearch(let query, let date, let count, let limit):
+                case .mailSearch(let query, let date, let endDate, let count, let limit):
                     let batch = try await SpotlightMailSource().searchMail(
-                        query: query, date: date, limit: limit ?? 10_000
+                        query: query, date: date, endDate: endDate, limit: limit ?? 5,
+                        countOnly: count, allowEmptyQuery: true
                     )
                     results = batch.hits.map { SpotlightMailSource.makeResult(from: $0) }
                     countOnly = count
                     if count { totalCount = batch.total }
                 case .calendarSearch(let query, let date, let count):
-                    async let eventResults = SpotlightCalendarSource().search(query: query, limit: 10_000, date: date)
-                    async let reminderResults = SpotlightRemindersSource().search(query: query, limit: 10_000, date: date)
+                    let resultLimit = count ? 10_000 : 5
+                    async let eventResults = SpotlightCalendarSource().search(query: query, limit: resultLimit, date: date)
+                    async let reminderResults = SpotlightRemindersSource().search(query: query, limit: resultLimit, date: date)
                     let (events, reminders) = try await (eventResults, reminderResults)
                     results = SpotlightCalendarSource.mergePersonalResults(
                         events: events, reminders: reminders, query: query,
-                        reference: date ?? Date(), limit: 10_000
+                        reference: date ?? Date(), limit: resultLimit
                     )
                     countOnly = count
                     if count { totalCount = events.count + reminders.count }
@@ -639,6 +652,7 @@ final class SpotlightViewModel {
                 if countOnly {
                     guard var card = self.makeIntentCard(for: intent) else { return }
                     card.result = (totalCount ?? results.count).formatted()
+                    card.isLoading = false
                     card.copyValue = card.result
                     self.updateItems([.intent(card)])
                 } else if results.isEmpty, self.preferences.spotlightWebSearchEnabled,
@@ -658,7 +672,6 @@ final class SpotlightViewModel {
                 self.updateItems([])
                 self.statusIsError = true
                 self.statusMessage = error.localizedDescription
-                NotificationService.shared.send(title: title, body: error.localizedDescription)
             }
         }
     }
@@ -674,7 +687,7 @@ final class SpotlightViewModel {
                 guard let self, !Task.isCancelled, self.generation == token else { return }
                 self.isSearching = false
                 self.webTask = nil
-                self.updateItems(results.map { .result($0) })
+                self.updateItems(results.prefix(5).map { .result($0) })
             } catch {
                 guard let self, !Task.isCancelled, self.generation == token else { return }
                 self.isSearching = false

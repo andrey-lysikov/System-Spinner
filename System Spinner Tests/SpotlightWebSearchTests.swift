@@ -16,7 +16,7 @@ struct SpotlightWebSearchTests {
         #expect(SpotlightInterpreter.webSearchRequest("погода") == nil)
 
         let now = Date()
-        guard case .mailSearch(let mailQuery, let mailDate, let countMail, let mailLimit)? = SpotlightInterpreter.personalQueryRequest(
+        guard case .mailSearch(let mailQuery, let mailDate, let mailEndDate, let countMail, let mailLimit)? = SpotlightInterpreter.personalQueryRequest(
             "Сколько сегодня писем в почте", now: now
         ) else {
             Issue.record("Expected a mail count")
@@ -24,6 +24,7 @@ struct SpotlightWebSearchTests {
         }
         #expect(mailQuery.isEmpty)
         #expect(mailDate.map { Calendar.current.isDateInToday($0) } == true)
+        #expect(mailEndDate == nil)
         #expect(countMail)
         #expect(mailLimit == nil)
 
@@ -49,7 +50,7 @@ struct SpotlightWebSearchTests {
     @Test("Recent mail queries extract the sender and the result limit")
     func recentMailQueries() {
         for input in ["Найди последние 10 писем от Ярослава", "10 последних писем от Ярослава"] {
-            guard case .mailSearch(let query, let date, let countOnly, let limit)? =
+            guard case .mailSearch(let query, let date, let endDate, let countOnly, let limit)? =
                 SpotlightInterpreter.personalQueryRequest(input)
             else {
                 Issue.record("Expected recent mail search for \(input)")
@@ -57,6 +58,7 @@ struct SpotlightWebSearchTests {
             }
             #expect(query == "Ярослава")
             #expect(date == nil)
+            #expect(endDate == nil)
             #expect(!countOnly)
             #expect(limit == 10)
         }
@@ -71,7 +73,7 @@ struct SpotlightWebSearchTests {
             "显示最后10封邮件",
         ]
         for input in multilingual {
-            guard case .mailSearch(_, _, let countOnly, let limit)? =
+            guard case .mailSearch(_, _, _, let countOnly, let limit)? =
                 SpotlightInterpreter.personalQueryRequest(input)
             else {
                 Issue.record("Expected recent mail search for \(input)")
@@ -80,6 +82,82 @@ struct SpotlightWebSearchTests {
             #expect(!countOnly, "Input: \(input)")
             #expect(limit == 10, "Input: \(input)")
         }
+    }
+
+    @Test("Recent mail phrases without numbers default to one or five results")
+    func recentMailDefaults() {
+        let cases = [
+            ("Последнее письмо Козловой", "Козловой", 1),
+            ("Недавние письма от Козловой", "Козловой", 5),
+            ("Последние письма", "", 5),
+        ]
+        for (input, expectedQuery, expectedLimit) in cases {
+            guard case .mailSearch(let query, let date, let endDate, let countOnly, let limit)? =
+                SpotlightInterpreter.personalQueryRequest(input)
+            else {
+                Issue.record("Expected recent mail search for \(input)")
+                continue
+            }
+            #expect(query == expectedQuery, "Input: \(input)")
+            #expect(date == nil && endDate == nil, "Input: \(input)")
+            #expect(!countOnly, "Input: \(input)")
+            #expect(limit == expectedLimit, "Input: \(input)")
+        }
+    }
+
+    @Test("Yesterday mail phrases work across app languages")
+    func yesterdayMailQueries() throws {
+        let now = Date()
+        let yesterday = try #require(Calendar.current.date(byAdding: .day, value: -1, to: now))
+        let inputs = [
+            "Письма за вчера", "Emails yesterday", "Mails gestern", "Courriels hier",
+            "Email ieri", "رسائل أمس", "昨日のメール", "昨天的邮件",
+        ]
+        for input in inputs {
+            guard case .mailSearch(_, let date, let endDate, _, _)? =
+                SpotlightInterpreter.personalQueryRequest(input, now: now)
+            else {
+                Issue.record("Expected yesterday mail search for \(input)")
+                continue
+            }
+            #expect(date.map { Calendar.current.isDate($0, inSameDayAs: yesterday) } == true, "Input: \(input)")
+            #expect(endDate == nil, "Input: \(input)")
+        }
+    }
+
+    @Test("Current previous and rolling week mail queries produce date ranges")
+    func weekMailQueries() throws {
+        let now = Date()
+        let calendar = Calendar.current
+        let currentStart = try #require(calendar.dateInterval(of: .weekOfYear, for: now)?.start)
+
+        guard case .mailSearch(let query, let date, let endDate, _, _)? =
+            SpotlightInterpreter.personalQueryRequest("Письма от Козловой на этой неделе", now: now)
+        else {
+            Issue.record("Expected current week mail search")
+            return
+        }
+        #expect(query == "Козловой")
+        #expect(date == currentStart)
+        #expect(endDate == now)
+
+        guard case .mailSearch(_, let previousDate, let previousEnd, _, _)? =
+            SpotlightInterpreter.personalQueryRequest("Письма на прошлой неделе", now: now)
+        else {
+            Issue.record("Expected previous week mail search")
+            return
+        }
+        #expect(previousDate == calendar.date(byAdding: .weekOfYear, value: -1, to: currentStart))
+        #expect(previousEnd == calendar.date(byAdding: .day, value: -1, to: currentStart))
+
+        guard case .mailSearch(_, let rollingDate, let rollingEnd, _, _)? =
+            SpotlightInterpreter.personalQueryRequest("Письма за последние 7 дней", now: now)
+        else {
+            Issue.record("Expected rolling week mail search")
+            return
+        }
+        #expect(rollingDate == calendar.date(byAdding: .day, value: -6, to: now))
+        #expect(rollingEnd == now)
     }
 
     @Test("Google redirect links and HTML entities are decoded")

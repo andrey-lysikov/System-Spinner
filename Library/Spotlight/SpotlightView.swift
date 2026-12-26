@@ -438,11 +438,7 @@ private struct SpotlightItemRow: View {
                             .font(.system(size: 20, weight: .semibold))
                             .foregroundStyle(.secondary)
                     }
-                    if card.isLoading {
-                        ProgressView()
-                            .controlSize(.small)
-                            .scaleEffect(0.75)
-                    } else if !card.result.isEmpty {
+                    if !card.result.isEmpty {
                         Text(verbatim: card.result)
                             .font(.system(size: 20, weight: .semibold))
                             .lineLimit(1)
@@ -480,6 +476,19 @@ private struct SpotlightItemRow: View {
     @ViewBuilder
     private var trailing: some View {
         VStack(alignment: .trailing, spacing: 3) {
+            if case .intent(let card) = item, card.isLoading {
+                HStack(spacing: 6) {
+                    Text(verbatim: localizedString("Searching"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    ProgressView()
+                        .controlSize(.small)
+                        .progressViewStyle(.circular)
+                        .frame(width: 16, height: 16)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(localizedString("Searching"))
+            }
             if case .result(let result) = item, let date = result.date {
                 Text(verbatim: date.formatted(date: .abbreviated, time: .shortened))
                     .font(.caption2)

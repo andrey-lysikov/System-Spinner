@@ -433,32 +433,76 @@ struct SpotlightInterpreter {
             "quanti ", "quante ", "quanto ", "quanta ", "كم ", "何件", "何人", "何個", "どれくらい", "どのくらい", "多少", "几个", "幾個",
         ]
         let countOnly = countMarkers.contains(where: { lower.contains($0) })
-        let recentMarkers = [
-            "последние", "последних", "последний", "последняя",
-            "latest", "last", "recent", "newest",
-            "letzten", "letzte", "neuesten", "neueste",
-            "derniers", "dernières", "dernier", "dernière", "récents", "récentes",
-            "ultimi", "ultime", "ultimo", "ultima", "recenti",
-            "آخر", "أحدث", "اخر", "最新の", "最新", "最後の", "最近の", "最近", "最后", "最後",
+        let singularRecentMarkers = [
+            "последнее", "последний", "последняя", "недавнее", "недавний", "недавняя",
+            "latest", "last", "newest", "letzte", "letzten", "neueste", "neuesten",
+            "dernier", "dernière", "ultimo", "ultima", "آخر", "أحدث", "اخر",
+            "最新の", "最新", "最後の", "最後", "最后",
+        ]
+        let recentMarkers = singularRecentMarkers + [
+            "последние", "последних", "недавние", "недавних", "recent", "kürzlich",
+            "derniers", "dernières", "récents", "récentes", "ultimi", "ultime", "recenti",
+            "最近の", "最近",
         ]
         let hasRecentMarker = recentMarkers.contains(where: { lower.contains($0) })
         let recentMatch = hasRecentMarker ? lower.firstMatch(of: makeRegex(#"[0-9]+"#)) : nil
         let recentNumber = recentMatch.map { String(lower[$0.range]) }
-        let recentLimit = recentNumber.flatMap(Int.init).flatMap { value in
+        let defaultRecentLimit = singularRecentMarkers.contains(where: { lower.contains($0) }) ? 1 : 5
+        let recentLimit = hasRecentMarker ? (recentNumber.flatMap(Int.init).flatMap { value in
             value > 0 ? min(value, SpotlightMailSource.detailFetchLimit) : nil
-        }
+        } ?? defaultRecentLimit) : nil
         let dayAfterMarkers = ["послезавтра", "day after tomorrow", "übermorgen", "après-demain", "dopodomani", "بعد غد", "明後日", "后天", "後天"]
         let tomorrowMarkers = ["завтра", "tomorrow", "morgen", "demain", "domani", "غدا", "غداً", "明日", "明天"]
         let todayMarkers = ["сегодня", "today", "heute", "aujourd'hui", "aujourd’hui", "oggi", "اليوم", "今日", "今天"]
+        let yesterdayMarkers = ["вчера", "yesterday", "gestern", "hier", "ieri", "أمس", "امس", "昨日", "昨天", "昨日"]
+        let currentWeekMarkers = [
+            "на этой неделе", "за эту неделю", "на текущей неделе", "за текущую неделю",
+            "this week", "diese woche", "in dieser woche", "cette semaine", "questa settimana",
+            "هذا الأسبوع", "هذا الاسبوع", "今週", "本周", "本週", "这周", "這週",
+        ]
+        let previousWeekMarkers = [
+            "на прошлой неделе", "за прошлую неделю", "last week", "letzte woche", "letzten woche",
+            "semaine dernière", "la semaine dernière", "settimana scorsa", "la settimana scorsa",
+            "الأسبوع الماضي", "الاسبوع الماضي", "先週", "上周", "上週",
+        ]
+        let rollingWeekMarkers = [
+            "за последнюю неделю", "за последние 7 дней", "за последние семь дней", "за неделю",
+            "past week", "last 7 days", "in the last 7 days", "past 7 days", "letzten 7 tage", "letzte 7 tage",
+            "7 derniers jours", "derniers 7 jours", "ultimi 7 giorni", "آخر 7 أيام", "اخر 7 ايام",
+            "過去7日間", "過去７日間", "最近7天", "最近七天", "过去7天", "過去7天",
+        ]
+        let calendar = Calendar.current
+        let currentWeekStart = calendar.dateInterval(of: .weekOfYear, for: now)?.start
         let date: Date?
-        if dayAfterMarkers.contains(where: { lower.contains($0) }) {
-            date = Calendar.current.date(byAdding: .day, value: 2, to: now)
+        let endDate: Date?
+        if currentWeekMarkers.contains(where: { lower.contains($0) }) {
+            date = currentWeekStart
+            endDate = currentWeekStart == nil ? nil : now
+        } else if previousWeekMarkers.contains(where: { lower.contains($0) }),
+            let currentStart = currentWeekStart,
+            let previousStart = calendar.date(byAdding: .weekOfYear, value: -1, to: currentStart),
+            let previousEnd = calendar.date(byAdding: .day, value: -1, to: currentStart)
+        {
+            date = previousStart
+            endDate = previousEnd
+        } else if rollingWeekMarkers.contains(where: { lower.contains($0) }) {
+            date = calendar.date(byAdding: .day, value: -6, to: now)
+            endDate = date == nil ? nil : now
+        } else if dayAfterMarkers.contains(where: { lower.contains($0) }) {
+            date = calendar.date(byAdding: .day, value: 2, to: now)
+            endDate = nil
         } else if tomorrowMarkers.contains(where: { lower.contains($0) }) {
-            date = Calendar.current.date(byAdding: .day, value: 1, to: now)
+            date = calendar.date(byAdding: .day, value: 1, to: now)
+            endDate = nil
+        } else if yesterdayMarkers.contains(where: { lower.contains($0) }) {
+            date = calendar.date(byAdding: .day, value: -1, to: now)
+            endDate = nil
         } else if todayMarkers.contains(where: { lower.contains($0) }) {
             date = now
+            endDate = nil
         } else {
             date = nil
+            endDate = nil
         }
         let domainMarkers = isMail ? mailMarkers : calendarMarkers
         var query = trimmed
@@ -466,13 +510,15 @@ struct SpotlightInterpreter {
             query = String(query.dropFirst(prefix.count))
             break
         }
-        for marker in (dayAfterMarkers + tomorrowMarkers + todayMarkers).sorted(by: { $0.count > $1.count }) {
+        let dateMarkers = dayAfterMarkers + tomorrowMarkers + todayMarkers + yesterdayMarkers
+            + currentWeekMarkers + previousWeekMarkers + rollingWeekMarkers
+        for marker in dateMarkers.sorted(by: { $0.count > $1.count }) {
             query = query.replacingOccurrences(of: marker, with: " ", options: .caseInsensitive)
         }
         for marker in domainMarkers.sorted(by: { $0.count > $1.count }) {
             query = query.replacingOccurrences(of: marker, with: " ", options: .caseInsensitive)
         }
-        if recentLimit != nil {
+        if hasRecentMarker {
             for marker in recentMarkers.sorted(by: { $0.count > $1.count }) {
                 query = query.replacingOccurrences(of: marker, with: " ", options: .caseInsensitive)
             }
@@ -497,7 +543,10 @@ struct SpotlightInterpreter {
         let filterMarkers = ["от ", "from ", "von ", "de ", "da ", "来自", "來自", "から"]
         if countOnly, !filterMarkers.contains(where: { lower.contains($0) }) { query = "" }
         if isMail {
-            return .mailSearch(query: query, date: date, countOnly: countOnly, limit: countOnly ? nil : recentLimit)
+            return .mailSearch(
+                query: query, date: date, endDate: endDate,
+                countOnly: countOnly, limit: countOnly ? nil : recentLimit
+            )
         }
         return .calendarSearch(query: query, date: date, countOnly: countOnly)
     }
