@@ -219,6 +219,58 @@ struct SpotlightCommandVisibilityTests {
 }
 
 
+@Suite("Spotlight search activity")
+struct SpotlightSearchActivityTests {
+    @Test("Loading source recognizes notes and reminders across app languages")
+    @MainActor
+    func loadingSourceRecognition() {
+        let notes = [
+            "заметки про отчет", "notes about report", "Notizen Bericht", "notes rapport",
+            "note rapporto", "ملاحظات التقرير", "メモ レポート", "笔记 报告",
+        ]
+        for query in notes {
+            #expect(SpotlightViewModel.searchActivitySource(for: query) == .notes, "Input: \(query)")
+        }
+        let reminders = [
+            "напоминания на завтра", "reminders for tomorrow", "Erinnerungen morgen", "rappels demain",
+            "promemoria domani", "تذكيرات غدا", "明日のリマインダー", "明天的提醒",
+        ]
+        for query in reminders {
+            #expect(SpotlightViewModel.searchActivitySource(for: query) == .reminders, "Input: \(query)")
+        }
+        #expect(SpotlightViewModel.searchActivitySource(for: "квартальный отчет") == nil)
+    }
+
+    @Test("Notes search shows only a localized loading card")
+    @MainActor
+    func notesLoadingCard() {
+        let preferences = Preferences.shared
+        let previousApplications = preferences.spotlightApplicationsEnabled
+        let previousCommands = preferences.spotlightCommandsEnabled
+        preferences.spotlightApplicationsEnabled = false
+        preferences.spotlightCommandsEnabled = false
+        let viewModel = SpotlightViewModel()
+        defer {
+            viewModel.cancelCurrentAction()
+            viewModel.stop()
+            preferences.spotlightApplicationsEnabled = previousApplications
+            preferences.spotlightCommandsEnabled = previousCommands
+        }
+
+        viewModel.input = "заметки про отчет"
+        guard case .intent(let card) = viewModel.items.first else {
+            Issue.record("Expected a loading intent")
+            return
+        }
+        #expect(viewModel.items.count == 1)
+        #expect(card.isLoading)
+        #expect(card.title == localizedString("Searching in Notes"))
+        #expect(card.amount.isEmpty && card.result.isEmpty && card.detail.isEmpty)
+        #expect(!viewModel.showsActivity)
+    }
+}
+
+
 @Suite("Spotlight web fallback")
 struct SpotlightWebFallbackTests {
     @Test("Any general empty query can fall back to the browser")

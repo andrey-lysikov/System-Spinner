@@ -296,7 +296,7 @@ final class SpotlightViewModel {
                     }
                 }
             case .fileSearch(let fileQuery):
-                startSearch(query: fileQuery, leadingItems: [])
+                startSearch(query: fileQuery, leadingItems: [], source: .files)
                 return
             default:
                 if let card = makeIntentCard(for: intent) {
@@ -381,8 +381,63 @@ final class SpotlightViewModel {
             .replacingOccurrences(of: "ё", with: "е").lowercased()
     }
 
-    private func startSearch(query: String, leadingItems: [SpotlightPanelItem], webFallback: String? = nil) {
-        updateItems(leadingItems)
+    static func searchActivitySource(for query: String) -> SpotlightSource? {
+        let lower = query.lowercased()
+        let noteMarkers = [
+            "замет", "note", "notiz", "nota", "appunt", "ملاحظ", "メモ", "ノート",
+            "笔记", "筆記", "备忘录", "備忘錄",
+        ]
+        if noteMarkers.contains(where: { lower.contains($0) }) { return .notes }
+        let reminderMarkers = [
+            "напомин", "reminder", "erinner", "rappel", "promemoria", "تذكير",
+            "リマインダー", "リマインド", "提醒",
+        ]
+        if reminderMarkers.contains(where: { lower.contains($0) }) { return .reminders }
+        return nil
+    }
+
+    private static func makeSearchActivityCard(
+        for query: String, source explicitSource: SpotlightSource?
+    ) -> SpotlightIntentCard {
+        let source = explicitSource ?? searchActivitySource(for: query)
+        let title: String
+        let systemImage: String
+        switch source {
+        case .files:
+            title = localizedString("Searching in Files")
+            systemImage = "doc"
+        case .notes:
+            title = localizedString("Searching in Notes")
+            systemImage = "note.text"
+        case .reminders:
+            title = localizedString("Searching in Reminders")
+            systemImage = "checklist"
+        case .calendar:
+            title = localizedString("Searching in Calendar")
+            systemImage = "calendar"
+        case .mail:
+            title = localizedString("Searching in Mail")
+            systemImage = "envelope"
+        case .contacts, nil:
+            title = localizedString("Searching")
+            systemImage = "magnifyingglass"
+        }
+        return SpotlightIntentCard(
+            id: "intent-search-\(source?.rawValue ?? "all")", intent: .fileSearch(query),
+            title: title, amount: "", result: "", detail: "",
+            systemImage: systemImage, isLoading: true
+        )
+    }
+
+    private func startSearch(
+        query: String, leadingItems: [SpotlightPanelItem], webFallback: String? = nil,
+        source: SpotlightSource? = nil
+    ) {
+        if leadingItems.isEmpty {
+            updateItems([.intent(Self.makeSearchActivityCard(for: query, source: source))])
+        } else {
+            updateItems(leadingItems)
+        }
         isSearching = true
         let token = generation
         searchTask = Task { [weak self] in
@@ -879,6 +934,7 @@ final class SpotlightViewModel {
     }
 
     private func performIntent(_ card: SpotlightIntentCard) {
+        guard !card.isLoading else { return }
         switch card.intent {
         case .calculation(_, let value):
             copyText(value, cardID: card.id)

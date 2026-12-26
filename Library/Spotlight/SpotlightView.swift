@@ -422,34 +422,41 @@ private struct SpotlightItemRow: View {
                     .lineLimit(1)
             }
         case .intent(let card):
-            VStack(alignment: .leading, spacing: 3) {
-                Text(verbatim: card.title)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                HStack(spacing: 8) {
-                    if !card.amount.isEmpty {
-                        Text(verbatim: card.amount)
-                            .font(isCalculation ? .system(size: 20, weight: .semibold) : .callout)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    if isCalculation, !card.amount.isEmpty, !card.result.isEmpty {
-                        Text(verbatim: "=")
-                            .font(.system(size: 20, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                    }
-                    if !card.result.isEmpty {
-                        Text(verbatim: card.result)
-                            .font(.system(size: 20, weight: .semibold))
-                            .lineLimit(1)
-                    }
-                }
-                .frame(minHeight: 28, alignment: .leading)
-                if !card.detail.isEmpty {
-                    Text(verbatim: card.detail)
+            if card.isLoading {
+                Text(verbatim: loadingTitle(for: card))
+                    .font(.system(size: 15, weight: .medium))
+                    .lineLimit(1)
+                    .frame(minHeight: 34, alignment: .leading)
+            } else {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: card.title)
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    HStack(spacing: 8) {
+                        if !card.amount.isEmpty {
+                            Text(verbatim: card.amount)
+                                .font(isCalculation ? .system(size: 20, weight: .semibold) : .callout)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        if isCalculation, !card.amount.isEmpty, !card.result.isEmpty {
+                            Text(verbatim: "=")
+                                .font(.system(size: 20, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        if !card.result.isEmpty {
+                            Text(verbatim: card.result)
+                                .font(.system(size: 20, weight: .semibold))
+                                .lineLimit(1)
+                        }
+                    }
+                    .frame(minHeight: 28, alignment: .leading)
+                    if !card.detail.isEmpty {
+                        Text(verbatim: card.detail)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
             }
         case .result(let result):
@@ -477,17 +484,11 @@ private struct SpotlightItemRow: View {
     private var trailing: some View {
         VStack(alignment: .trailing, spacing: 3) {
             if case .intent(let card) = item, card.isLoading {
-                HStack(spacing: 6) {
-                    Text(verbatim: localizedString("Searching"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    ProgressView()
-                        .controlSize(.small)
-                        .progressViewStyle(.circular)
-                        .frame(width: 16, height: 16)
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel(localizedString("Searching"))
+                ProgressView()
+                    .controlSize(.small)
+                    .progressViewStyle(.circular)
+                    .frame(width: 16, height: 16)
+                    .accessibilityLabel(localizedString("Searching"))
             }
             if case .result(let result) = item, let date = result.date {
                 Text(verbatim: date.formatted(date: .abbreviated, time: .shortened))
@@ -508,6 +509,16 @@ private struct SpotlightItemRow: View {
                         .foregroundStyle(.secondary)
                 }
             }
+        }
+    }
+
+    private func loadingTitle(for card: SpotlightIntentCard) -> String {
+        switch card.intent {
+        case .mailSearch: localizedString("Searching in Mail")
+        case .calendarSearch: localizedString("Searching in Calendar")
+        case .webSearch: localizedString("Web search")
+        case .fileSearch: card.title
+        default: card.title
         }
     }
 
