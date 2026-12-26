@@ -322,6 +322,141 @@ struct SpotlightPanelSharedStateTests {
             #expect(viewModel.items.first?.id == "result:file:report")
         }
 
+        @Test("Local intent skips spelling correction")
+        @MainActor
+        func localIntentSkipsSpellingCorrection() async {
+            let viewModel = SpotlightViewModel()
+            var correctionCalls = 0
+            viewModel.textCorrectionHandler = { _ in
+                correctionCalls += 1
+                return "создай заметку Ошибка"
+            }
+            defer { viewModel.stop() }
+
+            viewModel.input = "2+2"
+            await Task.yield()
+            #expect(correctionCalls == 0)
+            guard case .intent(let card)? = viewModel.items.first else {
+                Issue.record("Expected a calculation card")
+                return
+            }
+            #expect(card.intent == .calculation(expression: "2+2", value: "4"))
+        }
+
+        @Test("Spelling correction produces a local note intent")
+        @MainActor
+        func spellingCorrectionProducesIntent() async throws {
+            let preferences = Preferences.shared
+            let previousApplications = preferences.spotlightApplicationsEnabled
+            let previousCommands = preferences.spotlightCommandsEnabled
+            preferences.spotlightApplicationsEnabled = false
+            preferences.spotlightCommandsEnabled = false
+            let viewModel = SpotlightViewModel()
+            viewModel.textCorrectionHandler = { _ in "создай заметку Купить молоко" }
+            defer {
+                viewModel.stop()
+                preferences.spotlightApplicationsEnabled = previousApplications
+                preferences.spotlightCommandsEnabled = previousCommands
+            }
+
+            viewModel.input = "создай замтеку Купить молоко"
+            for _ in 0..<100 {
+                if viewModel.items.first?.id == "intent-note" { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            guard case .intent(let card)? = viewModel.items.first else {
+                Issue.record("Expected a corrected note card")
+                return
+            }
+            #expect(card.intent == .note(title: "Купить молоко", text: ""))
+            #expect(!viewModel.isSearching)
+        }
+
+        @Test("Unusable correction preserves the original search query")
+        @MainActor
+        func unusableCorrectionPreservesSearch() async throws {
+            let preferences = Preferences.shared
+            let previousApplications = preferences.spotlightApplicationsEnabled
+            let previousCommands = preferences.spotlightCommandsEnabled
+            preferences.spotlightApplicationsEnabled = false
+            preferences.spotlightCommandsEnabled = false
+            let source = PanelResultSource()
+            let viewModel = SpotlightViewModel(
+                coordinator: SpotlightSearchCoordinator(sources: [source], enabledSources: [.files]),
+                backgroundSearchDelay: .zero
+            )
+            viewModel.textCorrectionHandler = { _ in "completely different" }
+            defer {
+                viewModel.stop()
+                preferences.spotlightApplicationsEnabled = previousApplications
+                preferences.spotlightCommandsEnabled = previousCommands
+            }
+
+            viewModel.input = "report"
+            for _ in 0..<100 {
+                if source.calls == ["report"] { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(source.calls == ["report"])
+        }
+
+        @Test("Commands remain available while spelling correction is pending")
+        @MainActor
+        func commandsRemainAvailableDuringCorrection() {
+            let preferences = Preferences.shared
+            let previousApplications = preferences.spotlightApplicationsEnabled
+            let previousCommands = preferences.spotlightCommandsEnabled
+            preferences.spotlightApplicationsEnabled = false
+            preferences.spotlightCommandsEnabled = true
+            let viewModel = SpotlightViewModel()
+            viewModel.textCorrectionHandler = { input in
+                try? await Task.sleep(for: .seconds(10))
+                return input
+            }
+            defer {
+                viewModel.stop()
+                preferences.spotlightApplicationsEnabled = previousApplications
+                preferences.spotlightCommandsEnabled = previousCommands
+            }
+
+            viewModel.input = "/bin/echo hello"
+            guard case .command(let invocation)? = viewModel.items.first else {
+                Issue.record("Expected an immediate command")
+                return
+            }
+            #expect(invocation.input == "/bin/echo hello")
+        }
+
+        @Test("Stale spelling corrections are discarded")
+        @MainActor
+        func staleCorrectionsAreDiscarded() async throws {
+            let preferences = Preferences.shared
+            let previousApplications = preferences.spotlightApplicationsEnabled
+            let previousCommands = preferences.spotlightCommandsEnabled
+            preferences.spotlightApplicationsEnabled = false
+            preferences.spotlightCommandsEnabled = false
+            let viewModel = SpotlightViewModel()
+            viewModel.textCorrectionHandler = { input in
+                try? await Task.sleep(for: .milliseconds(100))
+                return input == "first" ? "создай заметку Устаревшая" : input
+            }
+            defer {
+                viewModel.stop()
+                preferences.spotlightApplicationsEnabled = previousApplications
+                preferences.spotlightCommandsEnabled = previousCommands
+            }
+
+            viewModel.input = "first"
+            viewModel.input = "2+2"
+            try await Task.sleep(for: .milliseconds(150))
+            #expect(!viewModel.items.contains { $0.id == "intent-note" })
+            guard case .intent(let card)? = viewModel.items.first else {
+                Issue.record("Expected the current calculation")
+                return
+            }
+            #expect(card.intent == .calculation(expression: "2+2", value: "4"))
+        }
+
         @Test("Fast application results merge with delayed source results")
         @MainActor
         func primaryResultsMergeWithBackgroundSearch() async throws {
@@ -508,24 +643,5 @@ struct SpotlightWebFallbackTests {
         #expect(SpotlightViewModel.webSearchFallback(
             query: "", localIntent: nil, enabled: true
         ) == nil)
-        #expect(SpotlightViewModel.needsCoordinatorSearch(localIntent: nil))
-        #expect(SpotlightViewModel.needsCoordinatorSearch(localIntent: .application("козлова")))
-        #expect(!SpotlightViewModel.needsCoordinatorSearch(
-            localIntent: .mailSearch(query: "козлова", date: nil, endDate: nil, countOnly: false, limit: 5)
-        ))
-        #expect(!SpotlightViewModel.needsCoordinatorSearch(
-            localIntent: .calendarSearch(query: "козлова", date: nil, endDate: nil, countOnly: false)
-        ))
-        #expect(SpotlightViewModel.needsCoordinatorSearch(localIntent: .fileSearch("козлова")))
-        #expect(!SpotlightViewModel.needsCoordinatorSearch(
-            localIntent: .calculation(expression: "2+2", value: "4")
-        ))
-        #expect(!SpotlightViewModel.needsCoordinatorSearch(
-            localIntent: .conversion(amount: 1, from: "USD", to: "EUR")
-        ))
-        #expect(!SpotlightViewModel.needsCoordinatorSearch(
-            localIntent: .unitConversion(amount: 1, from: "km", to: "mi", value: 0.62)
-        ))
-        #expect(!SpotlightViewModel.needsCoordinatorSearch(localIntent: .weather(location: nil, date: Date())))
     }
 }

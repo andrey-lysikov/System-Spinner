@@ -225,7 +225,6 @@ final class AppMenuController: NSObject {
     ) {
         self.permissionRequester = permissionRequester
         super.init()
-        }
     }
 
     private(set) var menu = NSMenu()
@@ -430,7 +429,6 @@ final class AppMenuController: NSObject {
             managedItems.append(featureItem)
         }
 
-
         submenu.addItem(.separator())
         var hotkeyItems: [NSMenuItem] = []
         for choice in SpotlightHotkeyChoice.allCases {
@@ -449,22 +447,10 @@ final class AppMenuController: NSObject {
         return submenu
     }
 
-
-
-
-
     private func refreshCustomSpotlightItems() {
         let enabled = preferences.usesCustomSpotlight
         spotlightItem?.state = enabled ? .on : .off
         spotlightSubmenuItems.forEach { $0.isEnabled = enabled }
-            if model == downloading {
-                let percentText = downloadFraction.formatted(.percent.precision(.fractionLength(0)))
-                let progressText = String(format: localizedString("Downloading %@"), percentText)
-                item.title = "\(model.name) (\(progressText))"
-            } else {
-                item.title = model.name
-            }
-        }
         for feature in CustomSpotlightFeature.allCases {
             spotlightSubmenuItems.first { $0.tag == feature.rawValue && $0.action == #selector(toggleCustomSpotlightFeature) }?.state =
                 preferences[keyPath: feature.keyPath] ? .on : .off
@@ -543,9 +529,6 @@ final class AppMenuController: NSObject {
         }
         SpotlightPanelController.shared.viewModel.panelDidShow()
     }
-
-
-
 
     @objc private func selectCustomSpotlightHotkey(sender: NSMenuItem) {
         let choice: SpotlightHotkeyChoice = sender.tag == 0 ? .control : .command

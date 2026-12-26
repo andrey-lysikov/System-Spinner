@@ -2,7 +2,7 @@
 
 ## 7.0
 
-- Spotlight panel for apps, commands, and local tools
+- Spotlight panel for apps, commands, and local tools with macOS spelling correction
 - Bugfix
 
 ## 6.5

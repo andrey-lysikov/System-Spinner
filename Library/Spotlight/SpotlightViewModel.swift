@@ -75,6 +75,9 @@ final class SpotlightViewModel {
     @ObservationIgnored var onPreviewKey: (() -> Bool)?
     @ObservationIgnored var onEscape: (() -> Void)?
     @ObservationIgnored var onSelectionPreviewChanged: ((SpotlightPreview?) -> Void)?
+    @ObservationIgnored var textCorrectionHandler: (String) async -> String = {
+        await SpotlightTextCorrector.correct($0)
+    }
     @ObservationIgnored var mailOpenHandler: (String) async throws -> Bool = { id in
         try await SpotlightMailSource.openMessage(id: id)
     }
@@ -300,36 +303,43 @@ final class SpotlightViewModel {
         let webFallback = Self.webSearchFallback(
             query: query, localIntent: intent, enabled: features.webSearch
         )
-            startModelInput(query: query, localIntent: intent)
+        if handleIntent(intent, webFallback: webFallback) { return }
+        if intent == nil {
+            startCorrectedInput(query: query, webFallback: webFallback)
             return
         }
+        startRegularSearch(query: query, webFallback: webFallback)
+    }
 
-        if let intent {
-            switch intent {
-            case .application(let applicationQuery):
-                if preferences.spotlightApplicationsEnabled {
-                    let matches = applicationMatches(for: applicationQuery, limit: 5)
-                    if !matches.isEmpty {
-                        updateCompletion(for: matches[0], query: applicationQuery)
-                        startSearch(
-                            query: applicationQuery, leadingItems: matches.map { .application($0) },
-                            webFallback: webFallback
-                        )
-                        return
-                    }
-                }
-            case .fileSearch(let fileQuery):
-                startSearch(query: fileQuery, leadingItems: [], source: .files)
-                return
-            default:
-                if let card = makeIntentCard(for: intent) {
-                    updateItems([.intent(card)])
-                    startAsyncIntent(intent, cardID: card.id)
-                    return
-                }
+    private func handleIntent(
+        _ intent: SpotlightIntent?, webFallback: String?
+    ) -> Bool {
+        guard let intent else { return false }
+        switch intent {
+        case .application(let applicationQuery):
+            guard preferences.spotlightApplicationsEnabled else { return false }
+            let matches = applicationMatches(for: applicationQuery, limit: 5)
+            guard !matches.isEmpty else { return false }
+            updateCompletion(for: matches[0], query: applicationQuery)
+            startSearch(
+                query: applicationQuery, leadingItems: matches.map { .application($0) },
+                webFallback: webFallback
+            )
+            return true
+        case .fileSearch(let fileQuery):
+            startSearch(query: fileQuery, leadingItems: [], source: .files)
+            return true
+        default:
+            guard let card = makeIntentCard(for: intent) else { return false }
+            updateItems([.intent(card)])
+            if !startAsyncIntent(intent, cardID: card.id) {
+                isSearching = false
             }
+            return true
         }
+    }
 
+    private func regularLeadingItems(for query: String) -> [SpotlightPanelItem] {
         let command: SpotlightCommandInvocation? = preferences.spotlightCommandsEnabled ? commandIndex.match(query) : nil
         var leading: [SpotlightPanelItem] = []
         if let command { leading.append(.command(command)) }
@@ -340,7 +350,34 @@ final class SpotlightViewModel {
             }
             leading.append(contentsOf: matches.map { .application($0) })
         }
-        startSearch(query: query, leadingItems: leading, webFallback: webFallback)
+        return leading
+    }
+
+    private func startRegularSearch(query: String, webFallback: String?) {
+        startSearch(
+            query: query, leadingItems: regularLeadingItems(for: query), webFallback: webFallback
+        )
+    }
+
+    private func startCorrectedInput(query: String, webFallback: String?) {
+        let leading = regularLeadingItems(for: query)
+        updateItems(
+            leading.isEmpty ? [.intent(Self.makeSearchActivityCard(for: query, source: nil))] : leading
+        )
+        isSearching = true
+        let token = generation
+        searchTask = Task { [weak self] in
+            guard let self else { return }
+            let corrected = await self.textCorrectionHandler(query)
+            guard !Task.isCancelled, self.generation == token else { return }
+            if corrected != query {
+                let correctedIntent = SpotlightInterpreter.interpret(
+                    corrected, features: self.interpreterFeatures()
+                )
+                if self.handleIntent(correctedIntent, webFallback: webFallback) { return }
+            }
+            self.startRegularSearch(query: query, webFallback: webFallback)
+        }
     }
 
     private func interpreterFeatures() -> SpotlightInterpreter.Features {
@@ -363,7 +400,6 @@ final class SpotlightViewModel {
         if case .fileSearch? = localIntent { return nil }
         return query
     }
-
 
     private func applicationMatches(for query: String, limit: Int) -> [SpotlightApplication] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -486,8 +522,6 @@ final class SpotlightViewModel {
             )
         }
     }
-
-
 
     static let fastLayerBonus = 1000
 

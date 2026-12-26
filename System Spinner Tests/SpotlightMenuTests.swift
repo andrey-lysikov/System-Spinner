@@ -19,9 +19,7 @@ struct SpotlightMenuTests {
         }
         preferences.usesCustomSpotlight = false
 
-        let controller = AppMenuController(
-            permissionRequester: { _ in }
-        )
+        let controller = AppMenuController(permissionRequester: { _ in })
         controller.rebuild()
         guard let index = controller.menu.items.firstIndex(where: { $0.title == localizedString("Spotlight Panel") }) else {
             Issue.record("Spotlight Panel item is missing")
@@ -67,9 +65,7 @@ struct SpotlightMenuTests {
         preferences.usesCustomSpotlight = true
         for entry in cases { preferences[keyPath: entry.1] = false }
         var requests: [[SpotlightPermission]] = []
-        let controller = AppMenuController(
-            permissionRequester: { requests.append($0) }
-        )
+        let controller = AppMenuController(permissionRequester: { requests.append($0) })
         controller.rebuild()
         let panel = try #require(controller.menu.items.first { $0.title == localizedString("Spotlight Panel") })
         let menu = try #require(panel.submenu)
@@ -87,5 +83,4 @@ struct SpotlightMenuTests {
             #expect(enabled.contains(permission))
         }
     }
-
 }
