@@ -614,8 +614,9 @@ final class AppMenuController: NSObject {
         let alert = NSAlert()
         alert.messageText = "System Spinner v\(UpdateChecker.shared.installedVersion)"
         alert.informativeText = localizedString("""
-                                                System Spinner provides macOS system information in status bar.
-                                                Minimal, small and light.
+                                                System Spinner brings system monitoring, everyday Mac controls, and quick search to your menu bar.
+
+                                                Minimal, fast, and light.
 
                                                 Author: @Andrey.Lysikov
                                                 """)
@@ -624,6 +625,7 @@ final class AppMenuController: NSObject {
         alert.addButton(withTitle: localizedString("Check new version"))
         alert.addButton(withTitle: localizedString("Close"))
 
+        NSApp.activate(ignoringOtherApps: true)
         switch alert.runModal() {
         case .alertFirstButtonReturn:
             NSWorkspace.shared.open(UpdateChecker.repositoryURL)

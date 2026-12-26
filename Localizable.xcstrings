@@ -1959,59 +1959,6 @@
         }
       }
     },
-    "Copied" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "تم النسخ"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kopiert"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Copied"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Copié"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Copiato"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "コピーしました"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Скопировано"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已拷贝"
-          }
-        }
-      }
-    },
     "Copy" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3334,59 +3281,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "按 Enter 创建"
-          }
-        }
-      }
-    },
-    "Enter to open" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enter للفتح"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enter zum Öffnen"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enter to open"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enter pour ouvrir"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enter per aprire"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enter で開く"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enter — открыть"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "按 Enter 打开"
           }
         }
       }
@@ -6102,59 +5996,6 @@
         }
       }
     },
-    "Quick Look" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "نظرة سريعة"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Quick Look"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Quick Look"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Coup d’œil"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Quick Look"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Quick Look"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Быстрый просмотр"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "快速查看"
-          }
-        }
-      }
-    },
     "Quit" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -6579,6 +6420,112 @@
         }
       }
     },
+    "Search the web" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "البحث في الويب"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Im Web suchen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Search the web"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rechercher sur le web"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cerca sul web"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ウェブで検索"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Искать в интернете"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在网上搜索"
+          }
+        }
+      }
+    },
+    "Searching" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جارٍ البحث"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wird gesucht"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Searching"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recherche en cours"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ricerca in corso"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "検索中"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Идёт поиск"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在搜索"
+          }
+        }
+      }
+    },
     "Searching in Calendar" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -6840,59 +6787,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在搜索提醒事项"
-          }
-        }
-      }
-    },
-    "Searching" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "جارٍ البحث"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Wird gesucht"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Searching"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Recherche en cours"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ricerca in corso"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "検索中"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Идёт поиск"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在搜索"
           }
         }
       }
@@ -7159,19 +7053,6 @@
             "value" : "雪"
           }
         }
-      }
-    },
-    "Space — %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : { "stringUnit" : { "state" : "translated", "value" : "المسافة — %@" } },
-        "de" : { "stringUnit" : { "state" : "translated", "value" : "Leertaste — %@" } },
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Space — %@" } },
-        "fr" : { "stringUnit" : { "state" : "translated", "value" : "Espace — %@" } },
-        "it" : { "stringUnit" : { "state" : "translated", "value" : "Spazio — %@" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "スペース — %@" } },
-        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Пробел — %@" } },
-        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "空格 — %@" } }
       }
     },
     "Spinners" : {
@@ -7599,6 +7480,60 @@
         }
       }
     },
+    "System Spinner brings system monitoring, everyday Mac controls, and quick search to your menu bar.\n\nMinimal, fast, and light.\n\nAuthor: @Andrey.Lysikov" : {
+      "comment" : "A message displayed in the alert window that shows information about the app.",
+      "isCommentAutoGenerated" : true,
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يجلب System Spinner مراقبة النظام وعناصر التحكم اليومية في Mac والبحث السريع إلى شريط القوائم.\n\nبسيط وسريع وخفيف.\n\nالمطوّر: @Andrey.Lysikov"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "System Spinner bringt Systemüberwachung, praktische Mac-Steuerung und schnelle Suche direkt in die Menüleiste.\n\nMinimal, schnell und leichtgewichtig.\n\nAutor: @Andrey.Lysikov"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "System Spinner brings system monitoring, everyday Mac controls, and quick search to your menu bar.\n\nMinimal, fast, and light.\n\nAuthor: @Andrey.Lysikov"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "System Spinner réunit la surveillance du système, les commandes Mac quotidiennes et la recherche rapide dans votre barre des menus.\n\nMinimaliste, rapide et léger.\n\nAuteur : @Andrey.Lysikov"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "System Spinner porta monitoraggio del sistema, controlli quotidiani del Mac e ricerca rapida nella barra dei menu.\n\nMinimale, veloce e leggero.\n\nAutore: @Andrey.Lysikov"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "System Spinnerは、システム監視、日常的なMacの操作、高速検索をメニューバーにまとめます。\n\nミニマル、高速、軽量。\n\nAuthor: @Andrey.Lysikov"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "System Spinner объединяет мониторинг системы, повседневное управление Mac и быстрый поиск в строке меню.\n\nМинималистичный, быстрый и лёгкий.\n\nАвтор: @Andrey.Lysikov"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "System Spinner 将系统监控、Mac 日常控制和快速搜索带到菜单栏。\n\n简约、快速、轻量。\n\n作者：@Andrey.Lysikov"
+          }
+        }
+      }
+    },
     "System Spinner is not allowed to control %@. Allow access in System Settings → Privacy & Security → Automation, then try again." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -7648,60 +7583,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "System Spinner 无权控制 %@。请在系统设置 → 隐私与安全性 → 自动化中允许访问，然后重试。"
-          }
-        }
-      }
-    },
-    "System Spinner provides macOS system information in status bar.\nMinimal, small and light.\n\nAuthor: @Andrey.Lysikov" : {
-      "comment" : "A message displayed in the alert window that shows information about the app.",
-      "isCommentAutoGenerated" : true,
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "يعرض System Spinner معلومات نظام macOS في شريط القوائم.\nبسيط وصغير وخفيف.\n\nالمطوّر: @Andrey.Lysikov"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "System Spinner zeigt Systeminformationen von macOS in der Menüleiste.\nSchlank, klein und leicht.\n\nAutor: @Andrey.Lysikov"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "System Spinner provides macOS system information in status bar.\nMinimal, small and light.\n\nAuthor: @Andrey.Lysikov"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "System Spinner affiche les informations système de macOS dans la barre des menus.\nMinimal, compact et léger.\n\nAuteur : @Andrey.Lysikov"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "System Spinner mostra le informazioni di sistema di macOS nella barra dei menu.\nMinimale, piccolo e leggero.\n\nAutore: @Andrey.Lysikov"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "System SpinnerはmacOSのシステム情報をステータスバーに表示します。ミニマルで小さく、そして軽量です。\n\nAuthor: @Andrey.Lysikov"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "System Spinner программа которая показывает утилизацию ресурсов вашего компьютера. Небольшая и легкая.\n\nАвтор: @Andrey.Lysikov"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "System Spinner 在菜单栏显示 macOS 系统信息。\n简约、小巧、轻量。\n\n作者：@Andrey.Lysikov"
           }
         }
       }
@@ -8449,6 +8330,59 @@
         }
       }
     },
+    "The search service returned an invalid response." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أعادت خدمة البحث استجابة غير صالحة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Suchdienst hat eine ungültige Antwort gesendet."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The search service returned an invalid response."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le service de recherche a renvoyé une réponse invalide."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il servizio di ricerca ha restituito una risposta non valida."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "検索サービスから無効な応答が返されました。"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Служба поиска вернула некорректный ответ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "搜索服务返回了无效响应。"
+          }
+        }
+      }
+    },
     "The shortcut is already in use by another application or macOS." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -8922,59 +8856,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "计时结束"
-          }
-        }
-      }
-    },
-    "Timer set for %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "تم ضبط المؤقت على %@"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Timer für %@ eingestellt"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Timer set for %@"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Minuteur réglé pour %@"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Timer impostato su %@"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "タイマーを %@ に設定しました"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Таймер установлен на %@"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "计时器已设置为 %@"
           }
         }
       }
@@ -9616,58 +9497,6 @@
         }
       }
     },
-    "Web search" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : { "stringUnit" : { "state" : "translated", "value" : "بحث الويب" } },
-        "de" : { "stringUnit" : { "state" : "translated", "value" : "Websuche" } },
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Web search" } },
-        "fr" : { "stringUnit" : { "state" : "translated", "value" : "Recherche web" } },
-        "it" : { "stringUnit" : { "state" : "translated", "value" : "Ricerca web" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ウェブ検索" } },
-        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Поиск в интернете" } },
-        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "网页搜索" } }
-      }
-    },
-    "Web search unavailable" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : { "stringUnit" : { "state" : "translated", "value" : "بحث الويب غير متاح" } },
-        "de" : { "stringUnit" : { "state" : "translated", "value" : "Websuche nicht verfügbar" } },
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Web search unavailable" } },
-        "fr" : { "stringUnit" : { "state" : "translated", "value" : "Recherche web indisponible" } },
-        "it" : { "stringUnit" : { "state" : "translated", "value" : "Ricerca web non disponibile" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ウェブ検索を利用できません" } },
-        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Поиск в интернете недоступен" } },
-        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "网页搜索不可用" } }
-      }
-    },
-    "Search the web" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : { "stringUnit" : { "state" : "translated", "value" : "البحث في الويب" } },
-        "de" : { "stringUnit" : { "state" : "translated", "value" : "Im Web suchen" } },
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Search the web" } },
-        "fr" : { "stringUnit" : { "state" : "translated", "value" : "Rechercher sur le web" } },
-        "it" : { "stringUnit" : { "state" : "translated", "value" : "Cerca sul web" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ウェブで検索" } },
-        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Искать в интернете" } },
-        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "在网上搜索" } }
-      }
-    },
-    "The search service returned an invalid response." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : { "stringUnit" : { "state" : "translated", "value" : "أعادت خدمة البحث استجابة غير صالحة." } },
-        "de" : { "stringUnit" : { "state" : "translated", "value" : "Der Suchdienst hat eine ungültige Antwort gesendet." } },
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "The search service returned an invalid response." } },
-        "fr" : { "stringUnit" : { "state" : "translated", "value" : "Le service de recherche a renvoyé une réponse invalide." } },
-        "it" : { "stringUnit" : { "state" : "translated", "value" : "Il servizio di ricerca ha restituito una risposta non valida." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "検索サービスから無効な応答が返されました。" } },
-        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Служба поиска вернула некорректный ответ." } },
-        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "搜索服务返回了无效响应。" } }
-      }
-    },
     "Weather" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -9770,6 +9599,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "天气不可用"
+          }
+        }
+      }
+    },
+    "Web search" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بحث الويب"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Websuche"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Web search"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recherche web"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ricerca web"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ウェブ検索"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Поиск в интернете"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "网页搜索"
+          }
+        }
+      }
+    },
+    "Web search unavailable" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بحث الويب غير متاح"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Websuche nicht verfügbar"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Web search unavailable"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recherche web indisponible"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ricerca web non disponibile"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ウェブ検索を利用できません"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Поиск в интернете недоступен"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "网页搜索不可用"
           }
         }
       }

@@ -23,7 +23,7 @@ struct SpotlightView: View {
                 Divider().padding(.horizontal, 14)
             }
             VStack(spacing: 0) {
-                if viewModel.commandRun != nil || !viewModel.searchErrors.isEmpty || viewModel.statusMessage != nil {
+                if viewModel.commandRun != nil, !viewModel.items.isEmpty {
                     footerStatus
                 }
                 inputRow
@@ -59,7 +59,6 @@ struct SpotlightView: View {
 
     private var hasVisibleContentBeyondInput: Bool {
         !displayItems.isEmpty || viewModel.commandRun != nil
-            || !viewModel.searchErrors.isEmpty || viewModel.statusMessage != nil
     }
 
     private var inputRow: some View {
@@ -93,6 +92,10 @@ struct SpotlightView: View {
                     .progressViewStyle(.circular)
                     .frame(width: 20, height: 20, alignment: .center)
                     .accessibilityLabel(localizedString("Searching"))
+            }
+
+            if let errorMessage = viewModel.errorMessage, displayItems.isEmpty {
+                SpotlightErrorIndicator(message: errorMessage)
             }
 
             if !viewModel.input.isEmpty || viewModel.showsActivity || viewModel.commandRun != nil {
@@ -135,7 +138,8 @@ struct SpotlightView: View {
                                 item: item,
                                 isSelected: viewModel.selectedID == item.id,
                                 showsSelection: displayItems.count > 1,
-                                showsConfirmation: showsConfirmation(item)
+                                showsConfirmation: showsConfirmation(item),
+                                errorMessage: viewModel.selectedID == item.id ? viewModel.errorMessage : nil
                             )
                             .id(item.id)
                             .contentShape(Rectangle())
@@ -188,29 +192,11 @@ struct SpotlightView: View {
 
     @ViewBuilder
     private var footerStatus: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if let run = viewModel.commandRun, !viewModel.items.isEmpty {
-                commandRunSummary(run)
-            }
-            if !viewModel.searchErrors.isEmpty {
-                Text(viewModel.searchErrors.joined(separator: "\n"))
-                    .font(.caption)
-                    .foregroundStyle(Color.accentCritical)
-                    .lineLimit(2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
-            }
-            if let status = viewModel.statusMessage {
-                Text(verbatim: status)
-                    .font(.callout)
-                    .foregroundStyle(viewModel.statusIsError ? Color.accentCritical : Color.accentNormal)
-                    .lineLimit(2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
-            }
+        if let run = viewModel.commandRun, !viewModel.items.isEmpty {
+            commandRunSummary(run)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
     }
 
     private var commandRunCard: some View {
@@ -284,6 +270,7 @@ private struct SpotlightItemRow: View {
     let isSelected: Bool
     let showsSelection: Bool
     let showsConfirmation: Bool
+    let errorMessage: String?
 
     var body: some View {
         HStack(spacing: 12) {
@@ -475,7 +462,9 @@ private struct SpotlightItemRow: View {
     @ViewBuilder
     private var trailing: some View {
         VStack(alignment: .trailing, spacing: 3) {
-            if case .intent(let card) = item, card.isLoading {
+            if let errorMessage {
+                SpotlightErrorIndicator(message: errorMessage)
+            } else if case .intent(let card) = item, card.isLoading {
                 ProgressView()
                     .controlSize(.regular)
                     .progressViewStyle(.circular)
@@ -492,15 +481,10 @@ private struct SpotlightItemRow: View {
                     Image(systemName: "checkmark.circle.fill")
                         .foregroundStyle(Color.accentNormal)
                         .font(.callout)
-                } else if isSelected {
+                } else if isSelected, let actionHint {
                     Text(verbatim: actionHint)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                    if item.preview != nil {
-                        Text("Space — \(localizedString("Quick Look"))")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
                 }
             }
         }
@@ -524,7 +508,7 @@ private struct SpotlightItemRow: View {
         }
     }
 
-    private var actionHint: String {
+    private var actionHint: String? {
         switch item {
         case .command:
             return localizedString("Enter to run")
@@ -533,12 +517,11 @@ private struct SpotlightItemRow: View {
             switch card.intent {
             case .note, .event, .calendarEvent, .reminder: return localizedString("Enter to create")
             case .timer: return localizedString("Enter to start")
-            case .mailSearch, .calendarSearch, .webSearch: return ""
             case .systemCommand: return localizedString("Enter to run")
-            default: return localizedString("Enter to open")
+            default: return nil
             }
         default:
-            return localizedString("Enter to open")
+            return nil
         }
     }
 
@@ -553,6 +536,18 @@ private struct SpotlightItemRow: View {
         case .message: "envelope"
         case .web: "globe"
         }
+    }
+}
+
+private struct SpotlightErrorIndicator: View {
+    let message: String
+
+    var body: some View {
+        Image(systemName: "exclamationmark.circle.fill")
+            .foregroundStyle(Color.accentCritical)
+            .font(.callout)
+            .help(message)
+            .accessibilityLabel(message)
     }
 }
 

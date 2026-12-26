@@ -2,7 +2,7 @@
 
 # System Spinner
 
-System Spinner provides MacOS system information in status bar. Minimal, small and light!
+System Spinner brings system monitoring, everyday Mac controls, and quick search to your menu bar. Minimal, fast, and light.
 
 [![Downloads](https://img.shields.io/github/downloads/andrey-lysikov/System-Spinner/total)](https://github.com/andrey-lysikov/System-Spinner/releases/latest)
 [![Release](https://img.shields.io/github/v/release/andrey-lysikov/System-Spinner)](https://github.com/andrey-lysikov/System-Spinner/releases/latest)

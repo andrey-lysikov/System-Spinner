@@ -81,6 +81,14 @@ final class SpotlightViewModel {
     @ObservationIgnored var mailOpenHandler: (String) async throws -> Bool = { id in
         try await SpotlightMailSource.openMessage(id: id)
     }
+    @ObservationIgnored var applicationLaunchHandler: (
+        (SpotlightApplication, @escaping @MainActor @Sendable (Bool) -> Void) -> Void
+    )?
+    @ObservationIgnored var applicationLaunchFailureHandler: (SpotlightApplication) -> Void = { application in
+        NotificationService.shared.send(
+            title: localizedString("The application could not be opened."), body: application.name
+        )
+    }
 
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private var rateTask: Task<Void, Never>?
@@ -128,6 +136,14 @@ final class SpotlightViewModel {
     }
 
     var selectedPreview: SpotlightPreview? { selectedItem?.preview }
+    var errorMessage: String? {
+        var messages = searchErrors
+        if statusIsError, let statusMessage, !messages.contains(statusMessage) {
+            messages.append(statusMessage)
+        }
+        return messages.isEmpty ? nil : messages.joined(separator: "\n")
+    }
+
     var showsActivity: Bool {
         if actionInFlight { return confirmedItem == nil }
         guard isSearching else { return false }
@@ -990,7 +1006,7 @@ final class SpotlightViewModel {
         confirmedItem = item
         let itemID = item.id
         confirmationTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(650))
+            try? await Task.sleep(for: .milliseconds(300))
             guard let self, !Task.isCancelled, self.confirmedItem?.id == itemID else { return }
             self.confirmedItem = nil
         }
@@ -1015,18 +1031,19 @@ final class SpotlightViewModel {
     private func launchApplication(_ app: SpotlightApplication) {
         actionInFlight = true
         onRequestHide?(false)
-        applicationIndex.launch(app) { [weak self] success in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.actionInFlight = false
-                if success {
-                    self.input = ""
-                } else {
-                    self.statusIsError = true
-                    self.statusMessage = localizedString("The application could not be opened.")
-                    self.onRequestShow?()
-                }
+        let completion: @MainActor @Sendable (Bool) -> Void = { [weak self] success in
+            guard let self else { return }
+            self.actionInFlight = false
+            if success {
+                self.input = ""
+            } else {
+                self.applicationLaunchFailureHandler(app)
             }
+        }
+        if let applicationLaunchHandler {
+            applicationLaunchHandler(app, completion)
+        } else {
+            applicationIndex.launch(app, completion: completion)
         }
     }
 
@@ -1170,13 +1187,12 @@ final class SpotlightViewModel {
         NSPasteboard.general.setString(value, forType: .string)
         copiedCardID = cardID
         statusIsError = false
-        statusMessage = localizedString("Copied")
+        statusMessage = nil
         lockInstantAction()
         feedbackTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(1.5))
             guard let self, !Task.isCancelled, self.copiedCardID == cardID else { return }
             self.copiedCardID = nil
-            self.statusMessage = nil
         }
     }
 
@@ -1241,7 +1257,7 @@ final class SpotlightViewModel {
                 guard !Task.isCancelled else { return }
                 self.lastCompletedCreationKey = key
                 self.statusIsError = false
-                self.statusMessage = String(format: localizedString("Timer set for %@"), self.formatMinutes(minutes))
+                self.statusMessage = nil
             } catch {
                 guard !Task.isCancelled else { return }
                 self.statusIsError = true

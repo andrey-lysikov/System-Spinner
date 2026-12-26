@@ -242,6 +242,57 @@ struct SpotlightPanelSharedStateTests {
         }
     }
 
+    @Suite("Spotlight application launch")
+    struct SpotlightApplicationLaunchTests {
+        @Test("Asynchronous launch failure notifies without reopening the panel")
+        @MainActor
+        func launchFailureNotifies() async throws {
+            let preferences = Preferences.shared
+            let previousApplications = preferences.spotlightApplicationsEnabled
+            let previousCommands = preferences.spotlightCommandsEnabled
+            preferences.spotlightApplicationsEnabled = true
+            preferences.spotlightCommandsEnabled = false
+
+            let application = SpotlightApplication(
+                url: URL(fileURLWithPath: "/Applications/Failing.app"), name: "Failing"
+            )
+            let index = SpotlightApplicationIndex(applications: [application])
+            let viewModel = SpotlightViewModel(applicationIndex: index)
+            defer {
+                viewModel.stop()
+                preferences.spotlightApplicationsEnabled = previousApplications
+                preferences.spotlightCommandsEnabled = previousCommands
+            }
+
+            viewModel.input = application.name
+            guard case .application? = viewModel.selectedItem else {
+                Issue.record("Expected a selected application")
+                return
+            }
+
+            var launchCompletion: (@MainActor @Sendable (Bool) -> Void)?
+            var failedApplication: SpotlightApplication?
+            var hideCount = 0
+            var showCount = 0
+            viewModel.applicationLaunchHandler = { _, completion in
+                launchCompletion = completion
+            }
+            viewModel.applicationLaunchFailureHandler = { failedApplication = $0 }
+            viewModel.onRequestHide = { _ in hideCount += 1 }
+            viewModel.onRequestShow = { showCount += 1 }
+            viewModel.performSelected()
+
+            #expect(hideCount == 1)
+            #expect(failedApplication == nil)
+            let completion = try #require(launchCompletion)
+            completion(false)
+
+            #expect(failedApplication == application)
+            #expect(showCount == 0)
+            #expect(viewModel.statusMessage == nil)
+        }
+    }
+
     @Suite("Spotlight search activity")
     struct SpotlightSearchActivityTests {
         @Test("Loading source recognizes notes and reminders across app languages")

@@ -290,7 +290,7 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate, QLPreviewPanel
         }
         actionHideTask?.cancel()
         actionHideTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(650))
+            try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled else { return }
             self?.hide(restoreFocus: restoreFocus)
         }
