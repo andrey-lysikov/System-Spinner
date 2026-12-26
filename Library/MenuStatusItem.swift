@@ -14,7 +14,7 @@ final class SpinnerAnimator {
     private var timer: Timer?
     private var currentFrame = 0
     private var currentInterval: Double = -1
-    private static let minimumInterval = 1.0 / 120.0
+    private static let minimumInterval = 1.0 / 24.0
     private static let speedTolerance = 0.15
     private var lastFrameDate = Date.distantPast
     private(set) var skyState: SkyIcon.State?
@@ -204,6 +204,13 @@ private enum CustomSpotlightFeature: Int, CaseIterable {
 final class AppMenuController: NSObject {
     weak var delegate: AppMenuControllerDelegate?
 
+
+    init(
+    ) {
+        super.init()
+        }
+    }
+
     private(set) var menu = NSMenu()
     private let preferences = Preferences.shared
 
@@ -303,9 +310,6 @@ final class AppMenuController: NSObject {
         menu.addItem(.separator())
 
         menu.addItem(item(localizedString("About"), symbol: "info", action: #selector(showAbout)))
-        menu.addItem(item(localizedString("Check new version"),
-                          symbol: "arrow.trianglehead.clockwise.rotate.90",
-                          action: #selector(checkNewVersion)))
         menu.addItem(item(localizedString("Quit"), symbol: "xmark", action: #selector(quit)))
 
         self.menu = menu
@@ -409,10 +413,6 @@ final class AppMenuController: NSObject {
             managedItems.append(featureItem)
         }
 
-        }
-        llmItem.submenu = modelMenu
-        submenu.addItem(llmItem)
-        managedItems.append(llmItem)
 
         submenu.addItem(.separator())
         var hotkeyItems: [NSMenuItem] = []
@@ -432,10 +432,21 @@ final class AppMenuController: NSObject {
         return submenu
     }
 
+
+
+
+
     private func refreshCustomSpotlightItems() {
         let enabled = preferences.usesCustomSpotlight
         spotlightItem?.state = enabled ? .on : .off
         spotlightSubmenuItems.forEach { $0.isEnabled = enabled }
+            if model == downloading {
+                let percentText = downloadFraction.formatted(.percent.precision(.fractionLength(0)))
+                let progressText = String(format: localizedString("Downloading %@"), percentText)
+                item.title = "\(model.name) (\(progressText))"
+            } else {
+                item.title = model.name
+            }
         }
         for feature in CustomSpotlightFeature.allCases {
             spotlightSubmenuItems.first { $0.tag == feature.rawValue && $0.action == #selector(toggleCustomSpotlightFeature) }?.state =
@@ -514,6 +525,7 @@ final class AppMenuController: NSObject {
 
 
 
+
     @objc private func selectCustomSpotlightHotkey(sender: NSMenuItem) {
         let choice: SpotlightHotkeyChoice = sender.tag == 0 ? .control : .command
         KeyboardController.shared.selectSpotlightHotkey(choice)
@@ -587,10 +599,6 @@ final class AppMenuController: NSObject {
         delegate?.appMenuDidRequestDisplayRefresh(self)
     }
 
-    @objc private func checkNewVersion() {
-        UpdateChecker.shared.check(force: true)
-    }
-
     @objc private func quit() {
         delegate?.appMenuDidRequestQuit(self)
     }
@@ -606,10 +614,16 @@ final class AppMenuController: NSObject {
                                                 """)
         alert.alertStyle = .informational
         alert.addButton(withTitle: localizedString("Goto site"))
+        alert.addButton(withTitle: localizedString("Check new version"))
         alert.addButton(withTitle: localizedString("Close"))
 
-        if alert.runModal() == .alertFirstButtonReturn {
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
             NSWorkspace.shared.open(UpdateChecker.repositoryURL)
+        case .alertSecondButtonReturn:
+            UpdateChecker.shared.check(force: true)
+        default:
+            break
         }
     }
 }

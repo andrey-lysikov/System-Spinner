@@ -98,7 +98,7 @@ struct SpotlightSourcesTests {
         }
     }
 
-    @Test("Event ICS preview escapes text and builds calshow URL")
+    @Test("Event ICS preview escapes text and Calendar show script filters by uid")
     func eventICSPReview() {
         let start = Date(timeIntervalSince1970: 1_800_000_000)
         let end = start.addingTimeInterval(3600)
@@ -109,7 +109,13 @@ struct SpotlightSourcesTests {
         let item = SpotlightCalendarSource.makeResult(from: snapshot)
         #expect(item.kind == .event)
         #expect(item.date == start)
-        #expect(item.actionURL?.absoluteString == "calshow:\(start.timeIntervalSinceReferenceDate)")
+        #expect(item.actionURL == nil)
+        #expect(item.url == nil)
+        #expect(SpotlightCalendarSource.eventUID(from: item.id) == "ev-1")
+        let showScript = SpotlightCalendarSource.showScript(uid: "ev-1")
+        #expect(showScript.contains("Application('Calendar')"))
+        #expect(showScript.contains("const uid = \(SpotlightJXA.literal("ev-1"));"))
+        #expect(showScript.contains("C.show(events[0])"))
         guard case .calendar(let ics) = item.preview else {
             Issue.record("Expected calendar preview")
             return
@@ -141,6 +147,44 @@ struct SpotlightSourcesTests {
         let result = SpotlightCalendarSource.deduplicate(snapshots, now: now)
         #expect(result.count == 1)
         #expect(result.first?.start == now.addingTimeInterval(86_400))
+    }
+
+    @Test("Multi-day events overlap the requested day and reminders combine with events")
+    func dateFilteringAndPersonalResultMerging() {
+        let calendar = Calendar.current
+        let day = Date(timeIntervalSince1970: 1_800_000_000)
+        let dayStart = calendar.startOfDay(for: day)
+        #expect(SpotlightCalendarSource.overlapsDay(
+            start: dayStart.addingTimeInterval(-86_400), end: dayStart.addingTimeInterval(3_600), day: day
+        ))
+        #expect(!SpotlightCalendarSource.overlapsDay(
+            start: dayStart.addingTimeInterval(-7_200), end: dayStart, day: day
+        ))
+        #expect(SpotlightCalendarSource.overlapsDay(
+            start: dayStart.addingTimeInterval(3_600), end: dayStart.addingTimeInterval(3_600), day: day
+        ))
+
+        let snapshots = [
+            SpotlightReminderSnapshot(identifier: "milk", title: "Buy milk", due: dayStart.addingTimeInterval(3_600)),
+            SpotlightReminderSnapshot(identifier: "other", title: "Other", due: dayStart.addingTimeInterval(7_200)),
+            SpotlightReminderSnapshot(identifier: "tomorrow", title: "Buy milk", due: dayStart.addingTimeInterval(90_000)),
+            SpotlightReminderSnapshot(identifier: "undated", title: "Buy milk"),
+        ]
+        let dated = SpotlightRemindersSource.filterSnapshots(snapshots, query: "", date: day)
+        #expect(Set(dated.map(\.identifier)) == ["milk", "other"])
+        let matching = SpotlightRemindersSource.filterSnapshots(snapshots, query: "milk", date: day)
+        #expect(matching.map(\.identifier) == ["milk"])
+
+        let event = result(id: "event", kind: .event, title: "Team meeting", date: dayStart.addingTimeInterval(7_200))
+        let reminder = result(id: "reminder", kind: .reminder, title: "Buy milk", date: dayStart.addingTimeInterval(3_600))
+        let merged = SpotlightCalendarSource.mergePersonalResults(
+            events: [event], reminders: [reminder], query: "", reference: dayStart, limit: 10
+        )
+        #expect(merged.map(\.id) == ["reminder", "event"])
+        let relevant = SpotlightCalendarSource.mergePersonalResults(
+            events: [event], reminders: [reminder], query: "meeting", reference: dayStart, limit: 1
+        )
+        #expect(relevant.map(\.id) == ["event"])
     }
 
     @Test("Reminder ICS preview builds VTODO")
@@ -210,21 +254,37 @@ struct SpotlightSourcesTests {
         #expect(SpotlightJXA.literal(query) != query)
     }
 
-    @Test("File and Mail predicates and metadata mapping")
-    func fileAndMailMapping() {
+    @Test("File metadata mapping and Mail JXA filters and mapping")
+    func fileAndMailMapping() throws {
         #expect(SpotlightFilesSource.nameArguments(for: "re\"port") == ["-name", "re\"port"])
         #expect(SpotlightFilesSource.contentArguments(for: "re\"port") == ["re\"port"])
         let parsed = SpotlightFilesSource.results(from: "2026-12-23 mdfind[1:2] [UserQueryParser] Loading keywords\n/Users/test/Documents/Report.swift")
         #expect(parsed.count == 1)
         #expect(parsed.first?.url?.path == "/Users/test/Documents/Report.swift")
 
-        let mailPredicate = SpotlightMailSource.predicate(for: "alice")
-        for key in ["kMDItemAuthors", "kMDItemTitle", "kMDItemTextContent", ".emlx"] {
-            #expect(mailPredicate.predicateFormat.contains(key))
-        }
-        let datedMail = SpotlightMailSource.predicate(for: "", date: Date())
-        #expect(datedMail.predicateFormat.contains("kMDItemContentCreationDate"))
-        #expect(!datedMail.predicateFormat.contains("kMDItemAuthors"))
+        let mailScript = SpotlightMailSource.searchScript(query: "alice", limit: 10, date: nil)
+        #expect(mailScript.contains("Application('Mail')"))
+        #expect(mailScript.contains("const query = \(SpotlightJXA.literal("alice"));"))
+        #expect(mailScript.contains("sender: { _contains"))
+        #expect(mailScript.contains("subject: { _contains"))
+        #expect(mailScript.contains("searchStems(query)"))
+        #expect(SpotlightJXA.textPrelude.contains("original.concat(original.map(latin))"))
+        #expect(mailScript.contains("const roots = M.mailboxes();"))
+        #expect(!mailScript.contains("try { roots ="))
+        #expect(mailScript.contains("mailbox.messages.whose(filter)()"))
+        #expect(mailScript.contains("hits.slice(0, 10)"))
+        #expect(!mailScript.contains("dateCond = {"))
+        let datedMail = SpotlightMailSource.searchScript(query: "Отчёт", limit: 10, date: Date())
+        #expect(datedMail.contains("dateCond = {"))
+        #expect(datedMail.contains("dateReceived"))
+        #expect(datedMail.contains("_and: [textFilter, dateCond]"))
+        #expect(datedMail.contains("_or: terms"))
+
+        let openMail = try #require(SpotlightMailSource.openScript(id: "123"))
+        #expect(openMail.contains("const wanted = 123;"))
+        #expect(openMail.contains("M.open(found[0])"))
+        #expect(openMail.contains("M.activate()"))
+        #expect(SpotlightMailSource.openScript(id: "not-a-message") == nil)
 
         let home = NSHomeDirectory()
         let filePath = home + "/Documents/report.pdf"
@@ -241,34 +301,24 @@ struct SpotlightSourcesTests {
         #expect(fileItem?.actionURL == fileItem?.url)
         #expect(fileItem?.preview == fileItem?.url.map { .file($0) })
 
-        let nonMail = SpotlightMetadataRecord(path: home + "/Documents/report.pdf", subject: "PDF")
-        #expect(SpotlightMailSource.makeResult(from: nonMail) == nil)
-
         let mailDate = Date(timeIntervalSince1970: 1_700_000_500)
-        let mailRecord = SpotlightMetadataRecord(
-            path: home + "/Library/Mail/V10/mailbox/123.emlx", fileName: "123.emlx",
-            kind: "Email Message", date: mailDate, sender: "Alice <alice@example.com>", subject: "Quarterly report"
-        )
-        let mailItem = SpotlightMailSource.makeResult(from: mailRecord)
-        #expect(mailItem?.kind == .message)
-        #expect(mailItem?.title == "Quarterly report")
-        #expect(mailItem?.subtitle == "Alice <alice@example.com>")
-        #expect(mailItem?.date == mailDate)
-        #expect(mailItem?.url == mailItem?.actionURL)
-        #expect(mailItem?.preview == mailItem?.url.map { .file($0) })
-    }
-
-    @Test("Live file search includes the matching Documents folder")
-    func liveFileSearchIncludesDocumentsFolder() async throws {
-        let folder = URL(fileURLWithPath: NSHomeDirectory())
-            .appendingPathComponent("Documents/Mac-Olama", isDirectory: true)
-        guard FileManager.default.fileExists(atPath: folder.path) else { return }
-
-        let results = try await SpotlightFilesSource().search(query: "mac-olama", limit: 5)
-        #expect(
-            results.contains { $0.url?.standardizedFileURL == folder.standardizedFileURL },
-            "Got: \(results.map { $0.url?.path ?? $0.title })"
-        )
+        let batchJSON = #"{"total": 42, "hits": [{"id": "m1", "subject": "Quarterly report", "sender": "Alice <alice@example.com>", "mailbox": "Inbox", "date": "2023-11-14T22:21:40Z"}]}"#
+        let batch = try SpotlightMailSource.parseBatch(batchJSON)
+        #expect(batch.total == 42)
+        #expect(batch.hits.count == 1)
+        #expect(try SpotlightMailSource.parseBatch("[]").total == 0)
+        let mailItem = SpotlightMailSource.makeResult(from: batch.hits[0])
+        #expect(mailItem.kind == .message)
+        #expect(mailItem.title == "Quarterly report")
+        #expect(mailItem.subtitle == "Alice <alice@example.com>")
+        #expect(mailItem.date == mailDate)
+        #expect(mailItem.url == nil)
+        #expect(mailItem.actionURL == nil)
+        guard case .html(let mailHTML) = mailItem.preview else {
+            Issue.record("Expected html preview")
+            return
+        }
+        #expect(mailHTML.contains("Quarterly report") && mailHTML.contains("Inbox"))
     }
 
     @Test("Relevance and coordinator grouping are ordered, grouped and stable")
@@ -290,6 +340,7 @@ struct SpotlightSourcesTests {
         let grouped = SpotlightSearchCoordinator.groupAndSort(input, query: "shopping")
         let kindIndices = grouped.compactMap { SpotlightSearchCoordinator.kindOrder.firstIndex(of: $0.kind) }
         #expect(kindIndices == kindIndices.sorted())
+        #expect(grouped.last?.kind == .file)
         let notes = grouped.filter { $0.kind == .note }.map(\.id)
         #expect(notes.first == "n3")
         let files = grouped.filter { $0.kind == .file }

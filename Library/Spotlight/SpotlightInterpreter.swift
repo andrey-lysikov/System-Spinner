@@ -5,8 +5,17 @@ import Foundation
 
 struct SpotlightInterpreter {
     private static let codeAliases: [String: String] = [
-        "₽": "RUB", "РУБ": "RUB", "RUR": "RUB", "$": "USD", "ДОЛ": "USD",
-        "€": "EUR", "£": "GBP", "¥": "JPY", "元": "CNY",
+        "₽": "RUB", "РУБ": "RUB", "RUR": "RUB",
+        "РУБЛЬ": "RUB", "РУБЛЯ": "RUB", "РУБЛЕЙ": "RUB",
+        "$": "USD", "ДОЛ": "USD", "ДОЛЛ": "USD",
+        "ДОЛЛАР": "USD", "ДОЛЛАРА": "USD", "ДОЛЛАРОВ": "USD", "ДОЛЛАРЫ": "USD",
+        "БАКС": "USD", "БАКСОВ": "USD",
+        "DOLLAR": "USD", "DOLLARS": "USD",
+        "€": "EUR", "ЕВРО": "EUR", "EURO": "EUR", "EUROS": "EUR",
+        "£": "GBP", "ФУНТ": "GBP", "ФУНТА": "GBP", "ФУНТОВ": "GBP", "POUND": "GBP", "POUNDS": "GBP",
+        "¥": "JPY", "ЙЕН": "JPY", "ЙЕНА": "JPY", "ЙЕНЫ": "JPY", "ЙЕНОВ": "JPY",
+        "ИЕН": "JPY", "ИЕНА": "JPY", "ИЕНЫ": "JPY", "ИЕНОВ": "JPY", "YEN": "JPY", "YENS": "JPY",
+        "元": "CNY", "ЮАН": "CNY", "ЮАНЬ": "CNY", "ЮАНЯ": "CNY", "ЮАНЕЙ": "CNY", "YUAN": "CNY",
     ]
 
     struct Features {
@@ -221,7 +230,7 @@ struct SpotlightInterpreter {
     ]
 
     static func unitConversion(_ text: String) -> SpotlightIntent? {
-        guard let match = text.wholeMatch(of: unitPattern),
+        guard let match = numberWordsToDigits(text).wholeMatch(of: unitPattern),
             let amountText = match.output[1].substring,
             let amount = Double(amountText.replacingOccurrences(of: ",", with: ".")),
             let fromText = match.output[2].substring?.lowercased().trimmingCharacters(in: .punctuationCharacters),
@@ -424,6 +433,20 @@ struct SpotlightInterpreter {
             "quanti ", "quante ", "quanto ", "quanta ", "كم ", "何件", "何人", "何個", "どれくらい", "どのくらい", "多少", "几个", "幾個",
         ]
         let countOnly = countMarkers.contains(where: { lower.contains($0) })
+        let recentMarkers = [
+            "последние", "последних", "последний", "последняя",
+            "latest", "last", "recent", "newest",
+            "letzten", "letzte", "neuesten", "neueste",
+            "derniers", "dernières", "dernier", "dernière", "récents", "récentes",
+            "ultimi", "ultime", "ultimo", "ultima", "recenti",
+            "آخر", "أحدث", "اخر", "最新の", "最新", "最後の", "最近の", "最近", "最后", "最後",
+        ]
+        let hasRecentMarker = recentMarkers.contains(where: { lower.contains($0) })
+        let recentMatch = hasRecentMarker ? lower.firstMatch(of: makeRegex(#"[0-9]+"#)) : nil
+        let recentNumber = recentMatch.map { String(lower[$0.range]) }
+        let recentLimit = recentNumber.flatMap(Int.init).flatMap { value in
+            value > 0 ? min(value, SpotlightMailSource.detailFetchLimit) : nil
+        }
         let dayAfterMarkers = ["послезавтра", "day after tomorrow", "übermorgen", "après-demain", "dopodomani", "بعد غد", "明後日", "后天", "後天"]
         let tomorrowMarkers = ["завтра", "tomorrow", "morgen", "demain", "domani", "غدا", "غداً", "明日", "明天"]
         let todayMarkers = ["сегодня", "today", "heute", "aujourd'hui", "aujourd’hui", "oggi", "اليوم", "今日", "今天"]
@@ -449,6 +472,14 @@ struct SpotlightInterpreter {
         for marker in domainMarkers.sorted(by: { $0.count > $1.count }) {
             query = query.replacingOccurrences(of: marker, with: " ", options: .caseInsensitive)
         }
+        if recentLimit != nil {
+            for marker in recentMarkers.sorted(by: { $0.count > $1.count }) {
+                query = query.replacingOccurrences(of: marker, with: " ", options: .caseInsensitive)
+            }
+            if let recentNumber, let range = query.range(of: recentNumber) {
+                query.removeSubrange(range)
+            }
+        }
         query = SpotlightFormatting.collapseWhitespace(query)
         let connectors: Set<String> = [
             "у", "меня", "мне", "мои", "моих", "в", "во", "на", "по", "с", "со", "от", "до", "для", "о", "об",
@@ -466,7 +497,7 @@ struct SpotlightInterpreter {
         let filterMarkers = ["от ", "from ", "von ", "de ", "da ", "来自", "來自", "から"]
         if countOnly, !filterMarkers.contains(where: { lower.contains($0) }) { query = "" }
         if isMail {
-            return .mailSearch(query: query, date: date, countOnly: countOnly)
+            return .mailSearch(query: query, date: date, countOnly: countOnly, limit: countOnly ? nil : recentLimit)
         }
         return .calendarSearch(query: query, date: date, countOnly: countOnly)
     }
@@ -681,9 +712,18 @@ struct SpotlightInterpreter {
 
     nonisolated(unsafe) private static let percentOfRegex = makeRegex(#"^([0-9]+(?:[.,][0-9]+)?)\s*%\s*(?:от|of)\s+([0-9]+(?:[.,][0-9]+)?)$"#)
     nonisolated(unsafe) private static let percentChangeRegex = makeRegex(#"^([+-])([0-9]+(?:[.,][0-9]+)?)\s*%\s*(?:к|to|от|of)\s+([0-9]+(?:[.,][0-9]+)?)$"#)
+    nonisolated(unsafe) private static let percentOperationRegex = makeRegex(#"^([0-9]+(?:[.,][0-9]+)?)\s*([+-])\s*([0-9]+(?:[.,][0-9]+)?)\s*%$"#)
 
     static func percentExpression(_ text: String) -> (expression: String, display: String)? {
         let lower = text.lowercased()
+        if let match = lower.wholeMatch(of: percentOperationRegex),
+            let base = match.output[1].substring, let sign = match.output[2].substring,
+            let percent = match.output[3].substring
+        {
+            let b = base.replacingOccurrences(of: ",", with: ".")
+            let p = percent.replacingOccurrences(of: ",", with: ".")
+            return ("\(b) * (1 \(sign) \(p) / 100)", text)
+        }
         if let match = lower.wholeMatch(of: percentOfRegex),
             let percent = match.output[1].substring, let base = match.output[2].substring
         {
@@ -780,10 +820,266 @@ struct SpotlightInterpreter {
         return formatter.string(from: NSNumber(value: number)) ?? String(number)
     }
 
-    nonisolated(unsafe) private static let currencyPattern = makeRegex(#"(?i)^([0-9]+(?:[.,][0-9]+)?)\s*([a-z]{3}|руб|[$€£₽¥])(?:\s+(?:in|to|в)\s*([a-z]{3}|руб|[$€£₽¥]))?$"#)
+    private static let currencyToken = "(?:[a-z]{3}|dollars?|euros?|pounds?|yuan|yens?|руб(?:ль|ля|лей)?|доллар(?:а|ов|ы)?|долл?|бакс(?:ов)?|евро|фунт(?:а|ов)?|юан(?:ь|я|ей)?|иен(?:а|ы|ов)?|йен(?:а|ы|ов)?|[$€£₽¥])"
+
+    nonisolated(unsafe) private static let currencyPattern = makeRegex(
+        "(?i)^([0-9]+(?:[.,][0-9]+)?)\\s*(\(currencyToken))(?:\\s+(?:in|to|в)\\s*(\(currencyToken)))?$"
+    )
+
+    private static let numberWordValues: [String: Double] = [
+        // Russian
+        "ноль": 0, "один": 1, "одна": 1, "два": 2, "три": 3, "четыре": 4, "пять": 5,
+        "шесть": 6, "семь": 7, "восемь": 8, "девять": 9, "десять": 10, "одиннадцать": 11,
+        "двенадцать": 12, "тринадцать": 13, "четырнадцать": 14, "пятнадцать": 15,
+        "шестнадцать": 16, "семнадцать": 17, "восемнадцать": 18, "девятнадцать": 19,
+        "двадцать": 20, "тридцать": 30, "сорок": 40, "пятьдесят": 50, "шестьдесят": 60,
+        "семьдесят": 70, "восемьдесят": 80, "девяносто": 90, "сто": 100, "двести": 200,
+        "триста": 300, "четыреста": 400, "пятьсот": 500, "шестьсот": 600, "семьсот": 700,
+        "восемьсот": 800, "девятьсот": 900,
+        "тысяча": 1_000, "тысячи": 1_000, "тысяч": 1_000,
+        "миллион": 1_000_000, "миллиона": 1_000_000, "миллионов": 1_000_000,
+        "миллиард": 1_000_000_000, "миллиарда": 1_000_000_000, "миллиардов": 1_000_000_000,
+        // English
+        "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
+        "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12,
+        "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17,
+        "eighteen": 18, "nineteen": 19, "twenty": 20, "thirty": 30, "forty": 40,
+        "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
+        "hundred": 100, "thousand": 1_000, "billion": 1_000_000_000,
+        // Shared million/billion-scale words
+        "million": 1_000_000, "millions": 1_000_000, "milliard": 1_000_000_000,
+        "milliards": 1_000_000_000,
+        // German
+        "ein": 1, "eins": 1, "eine": 1, "zwei": 2, "drei": 3, "vier": 4, "fünf": 5,
+        "funf": 5, "sechs": 6, "sieben": 7, "acht": 8, "neun": 9, "zehn": 10,
+        "elf": 11, "zwölf": 12, "zwolf": 12, "dreizehn": 13, "vierzehn": 14,
+        "fünfzehn": 15, "sechzehn": 16, "siebzehn": 17, "achtzehn": 18,
+        "neunzehn": 19, "zwanzig": 20, "dreißig": 30, "vierzig": 40, "fünfzig": 50,
+        "sechzig": 60, "siebzig": 70, "achtzig": 80, "neunzig": 90,
+        "milliarde": 1_000_000_000, "milliarden": 1_000_000_000,
+        // French; "six" is shared with English and stays in the English block
+        "un": 1, "une": 1, "deux": 2, "trois": 3, "quatre": 4, "cinq": 5,
+        "sept": 7, "huit": 8, "neuf": 9, "dix": 10, "onze": 11, "douze": 12,
+        "treize": 13, "quatorze": 14, "quinze": 15, "seize": 16, "vingt": 20,
+        "trente": 30, "quarante": 40, "cinquante": 50, "soixante": 60, "cent": 100,
+        "mille": 1_000,
+        // Italian
+        "uno": 1, "due": 2, "tre": 3, "quattro": 4, "cinque": 5, "sei": 6,
+        "sette": 7, "otto": 8, "nove": 9, "dieci": 10, "undici": 11, "dodici": 12,
+        "tredici": 13, "quattordici": 14, "quindici": 15, "sedici": 16,
+        "diciassette": 17, "diciotto": 18, "diciannove": 19, "venti": 20,
+        "trenta": 30, "quaranta": 40, "cinquanta": 50, "sessanta": 60,
+        "settanta": 70, "ottanta": 80, "novanta": 90, "cento": 100,
+        "milione": 1_000_000, "milioni": 1_000_000, "miliardo": 1_000_000_000,
+        "miliardi": 1_000_000_000,
+        // Arabic, base forms; a leading conjunction "و" is stripped before lookup
+        "واحد": 1, "احد": 1, "اثنان": 2, "اثنين": 2, "اثني": 2, "اثنتا": 2,
+        "ثلاثة": 3, "ثلاث": 3, "أربعة": 4, "اربعة": 4, "خمسة": 5, "خمسه": 5,
+        "ستة": 6, "سته": 6, "سبعة": 7, "سبعه": 7, "ثمانية": 8, "ثمانيه": 8,
+        "تسعة": 9, "تسعه": 9, "عشرة": 10, "عشر": 10, "عشرون": 20, "ثلاثون": 30,
+        "أربعون": 40, "اربعون": 40, "خمسون": 50, "ستون": 60, "سبعون": 70,
+        "ثمانون": 80, "تسعون": 90, "مئة": 100, "مائة": 100, "ألف": 1_000,
+        "الف": 1_000, "آلاف": 1_000, "مليون": 1_000_000, "ملايين": 1_000_000,
+        "مليار": 1_000_000_000, "مليارات": 1_000_000_000,
+        // Arabic teens as two-word combinations
+        "أحد عشر": 11, "احد عشر": 11, "احدى عشر": 11, "اثني عشر": 12,
+        "اثنتا عشر": 12, "ثلاثة عشر": 13, "ثلاث عشر": 13, "أربعة عشر": 14,
+        "اربعة عشر": 14, "خمسة عشر": 15, "خمسه عشر": 15, "ستة عشر": 16,
+        "سته عشر": 16, "سبعة عشر": 17, "سبعه عشر": 17, "ثمانية عشر": 18,
+        "ثمانيه عشر": 18, "تسعة عشر": 19, "تسعه عشر": 19,
+    ]
+
+    private static let italianHundreds: [String: Double] = [
+        "due": 2, "tre": 3, "quattro": 4, "cinque": 5, "sei": 6, "sette": 7,
+        "otto": 8, "nove": 9,
+    ]
+
+    private static let italianFusedTensUnits: [String: Double] = {
+        let tens: [(String, Double)] = [
+            ("venti", 20), ("trenta", 30), ("quaranta", 40), ("cinquanta", 50),
+            ("sessanta", 60), ("settanta", 70), ("ottanta", 80), ("novanta", 90),
+        ]
+        let units: [(String, Double)] = [
+            ("uno", 1), ("due", 2), ("tre", 3), ("quattro", 4), ("cinque", 5),
+            ("sei", 6), ("sette", 7), ("otto", 8), ("nove", 9),
+        ]
+        var result: [String: Double] = [:]
+        for (tensWord, tensValue) in tens {
+            for (unit, unitValue) in units {
+                result[tensWord + unit] = tensValue + unitValue
+                if let first = unit.first, "aeiou".contains(first) {
+                    result[String(tensWord.dropLast()) + unit] = tensValue + unitValue
+                }
+            }
+        }
+        return result
+    }()
+
+    private static let cjkDigits: [Character: Double] = [
+        "零": 0, "〇": 0, "一": 1, "二": 2, "三": 3, "四": 4, "五": 5,
+        "六": 6, "七": 7, "八": 8, "九": 9,
+    ]
+
+    private static let cjkScales: [Character: Double] = [
+        "十": 10, "百": 100, "千": 1_000, "万": 10_000, "萬": 10_000,
+        "亿": 100_000_000, "億": 100_000_000,
+    ]
+
+    private static func tokenNumber(_ token: String) -> Double? {
+        if let value = numberWordValues[token] { return value }
+        if token.contains(where: { cjkDigits[$0] != nil || cjkScales[$0] != nil }) {
+            return cjkNumber(token)
+        }
+        if let value = germanNumber(token) { return value }
+        if let value = italianNumber(token) { return value }
+        if token.contains("-"), let value = frenchNumber(token) { return value }
+        return nil
+    }
+
+    private static func germanNumber(_ token: String) -> Double? {
+        func parse(_ text: String) -> Double? {
+            if text.isEmpty { return 0 }
+            if let range = text.range(of: "tausend", options: .backwards) {
+                let left = String(text[text.startIndex..<range.lowerBound])
+                let right = String(text[range.upperBound...])
+                guard let leftValue = parse(left.isEmpty ? "eins" : left),
+                    let rightValue = parse(right)
+                else { return nil }
+                return leftValue * 1_000 + rightValue
+            }
+            if let range = text.range(of: "hundert", options: .backwards) {
+                let left = String(text[text.startIndex..<range.lowerBound])
+                let right = String(text[range.upperBound...])
+                guard let leftValue = left.isEmpty ? 1.0 : parse(left),
+                    let rightValue = parse(right)
+                else { return nil }
+                return leftValue * 100 + rightValue
+            }
+            if text.contains("und"), let range = text.range(of: "und", options: .backwards) {
+                let left = String(text[text.startIndex..<range.lowerBound])
+                let right = String(text[range.upperBound...])
+                guard let leftValue = numberWordValues[left], leftValue > 0, leftValue < 10,
+                    let rightValue = numberWordValues[right], rightValue >= 20, rightValue < 100
+                else { return nil }
+                return leftValue + rightValue
+            }
+            return numberWordValues[text]
+        }
+        return parse(token)
+    }
+
+    private static func italianNumber(_ token: String) -> Double? {
+        if token.hasSuffix("cento"), token != "cento" {
+            let prefix = String(token.dropLast("cento".count))
+            guard let multiplier = italianHundreds[prefix] else { return nil }
+            return multiplier * 100
+        }
+        if token.hasSuffix("mila"), token != "mila" {
+            let prefix = String(token.dropLast("mila".count))
+            guard let multiplier = italianHundreds[prefix], multiplier < 1_000 else { return nil }
+            return multiplier * 1_000
+        }
+        if let value = italianFusedTensUnits[token] { return value }
+        return numberWordValues[token]
+    }
+
+    private static func frenchNumber(_ token: String) -> Double? {
+        var total = 0.0
+        var current = 0.0
+        var seen = false
+        for part in token.split(separator: "-") {
+            let word = String(part)
+            if word == "et" { continue }
+            guard let value = numberWordValues[word] else { return nil }
+            seen = true
+            if value == 20 {
+                current = current >= 1 && current <= 4 ? current * 20 : current + 20
+            } else if value >= 1_000 {
+                current = (current == 0 ? 1 : current) * value
+                total += current
+                current = 0
+            } else if value == 100 {
+                current = current == 0 ? 100 : current * 100
+            } else {
+                current += value
+            }
+        }
+        return seen ? total + current : nil
+    }
+
+    private static func cjkNumber(_ token: String) -> Double? {
+        var total = 0.0
+        var section = 0.0
+        var digit = -1.0
+        for character in token {
+            if let value = cjkDigits[character] {
+                digit = value
+                continue
+            }
+            guard let scale = cjkScales[character] else { return nil }
+            if scale >= 10_000 {
+                total += (section + max(digit, 0)) * scale
+                section = 0
+                digit = -1
+            } else {
+                section += (digit < 0 ? 1 : digit) * scale
+                digit = -1
+            }
+        }
+        return total + section + max(digit, 0)
+    }
+
+    static func numberWordsToDigits(_ text: String) -> String {
+        let tokens = text.split(separator: " ").map(String.init)
+        guard !tokens.isEmpty else { return text }
+        var index = 0
+        var total = 0.0
+        var current = 0.0
+        var seen = false
+        while index < tokens.count {
+            var token = tokens[index].lowercased()
+                .trimmingCharacters(in: .punctuationCharacters)
+            if token == "et" {
+                index += 1
+                continue
+            }
+            if token.hasPrefix("و"), token.count > 1 {
+                token = String(token.dropFirst())
+            }
+            var value: Double?
+            var consumed = 1
+            if index + 1 < tokens.count {
+                let next = tokens[index + 1].lowercased()
+                    .trimmingCharacters(in: .punctuationCharacters)
+                value = numberWordValues[token + " " + next]
+                if value != nil { consumed = 2 }
+            }
+            if value == nil {
+                value = tokenNumber(token)
+            }
+            guard let resolved = value else { break }
+            seen = true
+            if resolved >= 1_000 {
+                current = (current == 0 ? 1 : current) * resolved
+                total += current
+                current = 0
+            } else if resolved >= 100 {
+                current = current == 0 ? resolved : current * resolved
+            } else {
+                current += resolved
+            }
+            index += consumed
+        }
+        guard seen else { return text }
+        let amount = total + current
+        guard amount.isFinite else { return text }
+        let amountText = amount == amount.rounded()
+            ? String(format: "%.0f", amount) : String(amount)
+        return (([amountText] + tokens[index...]).joined(separator: " "))
+    }
 
     static func conversion(_ text: String, target: String) -> SpotlightIntent? {
-        guard let match = text.wholeMatch(of: currencyPattern),
+        guard let match = numberWordsToDigits(text).wholeMatch(of: currencyPattern),
             let amountText = match.output[1].substring,
             let amount = Double(amountText.replacingOccurrences(of: ",", with: ".")),
             let sourceText = match.output[2].substring

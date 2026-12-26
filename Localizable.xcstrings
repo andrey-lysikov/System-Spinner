@@ -2704,108 +2704,108 @@
         }
       }
     },
-    "Disable Command+Space for Spotlight in Keyboard Shortcuts, then select it again." : {
+    "Disable Command+Space for Spotlight and input source switching in Keyboard Shortcuts, then select it again." : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "عطّل Command+Space لـ Spotlight في اختصارات لوحة المفاتيح، ثم حدده مرة أخرى."
+            "value" : "عطّل Command+Space لـ Spotlight وتبديل مصدر الإدخال في اختصارات لوحة المفاتيح، ثم حدده مرة أخرى."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Deaktiviere Command+Leertaste für Spotlight in den Tastaturkurzbefehlen und wähle es erneut aus."
+            "value" : "Deaktiviere Command+Leertaste für Spotlight und den Wechsel der Eingabequelle in den Tastaturkurzbefehlen und wähle es erneut aus."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Disable Command+Space for Spotlight in Keyboard Shortcuts, then select it again."
+            "value" : "Disable Command+Space for Spotlight and input source switching in Keyboard Shortcuts, then select it again."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Désactivez Command+Espace pour Spotlight dans Raccourcis clavier, puis sélectionnez-le à nouveau."
+            "value" : "Désactivez Command+Espace pour Spotlight et le changement de source de saisie dans Raccourcis clavier, puis sélectionnez-le à nouveau."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Disabilita Command+Spazio per Spotlight in Abbreviazioni da tastiera, quindi selezionalo di nuovo."
+            "value" : "Disabilita Command+Spazio per Spotlight e per il cambio di sorgente di input in Abbreviazioni da tastiera, quindi selezionalo di nuovo."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "キーボードショートカットで Spotlight の Command+Space を無効にしてから、もう一度選択してください。"
+            "value" : "キーボードショートカットで Spotlight と入力ソース切り替えの Command+Space を無効にしてから、もう一度選択してください。"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Отключите Command+Space для Spotlight в разделе «Сочетания клавиш», затем выберите его снова."
+            "value" : "Отключите Command+Space для Spotlight и переключения источника ввода в разделе «Сочетания клавиш», затем выберите его снова."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请在键盘快捷键中停用 Spotlight 的 Command+Space，然后重新选择。"
+            "value" : "请在键盘快捷键中停用 Spotlight 和输入法切换的 Command+Space，然后重新选择。"
           }
         }
       }
     },
-    "Disable Control+Space for input source switching in Keyboard Shortcuts, then select it again." : {
+    "Disable Control+Space for Spotlight and input source switching in Keyboard Shortcuts, then select it again." : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "عطّل Control+Space لتبديل مصدر الإدخال في اختصارات لوحة المفاتيح، ثم حدده مرة أخرى."
+            "value" : "عطّل Control+Space لـ Spotlight وتبديل مصدر الإدخال في اختصارات لوحة المفاتيح، ثم حدده مرة أخرى."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Deaktiviere Control+Leertaste zum Wechseln der Eingabequelle in den Tastaturkurzbefehlen und wähle es erneut aus."
+            "value" : "Deaktiviere Control+Leertaste für Spotlight und den Wechsel der Eingabequelle in den Tastaturkurzbefehlen und wähle es erneut aus."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Disable Control+Space for input source switching in Keyboard Shortcuts, then select it again."
+            "value" : "Disable Control+Space for Spotlight and input source switching in Keyboard Shortcuts, then select it again."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Désactivez Contrôle+Espace pour changer de source de saisie dans Raccourcis clavier, puis sélectionnez-le à nouveau."
+            "value" : "Désactivez Contrôle+Espace pour Spotlight et le changement de source de saisie dans Raccourcis clavier, puis sélectionnez-le à nouveau."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Disabilita Control+Spazio per cambiare sorgente di input in Abbreviazioni da tastiera, quindi selezionalo di nuovo."
+            "value" : "Disabilita Control+Spazio per Spotlight e per il cambio di sorgente di input in Abbreviazioni da tastiera, quindi selezionalo di nuovo."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "キーボードショートカットで入力ソース切り替えの Control+Space を無効にしてから、もう一度選択してください。"
+            "value" : "キーボードショートカットで Spotlight と入力ソース切り替えの Control+Space を無効にしてから、もう一度選択してください。"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Отключите Control+Space для переключения источника ввода в разделе «Сочетания клавиш», затем выберите его снова."
+            "value" : "Отключите Control+Space для Spotlight и переключения источника ввода в разделе «Сочетания клавиш», затем выберите его снова."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请在键盘快捷键中停用输入法切换的 Control+Space，然后重新选择。"
+            "value" : "请在键盘快捷键中停用 Spotlight 和输入法切换的 Control+Space，然后重新选择。"
           }
         }
       }
@@ -4556,59 +4556,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "内存使用详情："
-          }
-        }
-      }
-    },
-    "Model ready" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "النموذج جاهز"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Modell bereit"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Model ready"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Modèle prêt"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Modello pronto"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "モデルの準備ができました"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Модель готова"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "模型已就绪"
           }
         }
       }

@@ -270,13 +270,11 @@ final class SpotlightViewModel {
 
         let features = interpreterFeatures()
         let intent = SpotlightInterpreter.interpret(query, features: features)
-        let webFallback: String?
-        if features.webSearch,
-            case .webSearch(let webQuery)? = SpotlightInterpreter.webSearchRequest(query)
-        {
-            webFallback = webQuery
-        } else {
-            webFallback = nil
+        let webFallback = Self.webSearchFallback(
+            query: query, localIntent: intent, enabled: features.webSearch
+        )
+            startModelInput(query: query, localIntent: intent)
+            return
         }
 
         if let intent {
@@ -329,6 +327,13 @@ final class SpotlightViewModel {
         features.calendar = preferences.spotlightCalendarEnabled
         return features
     }
+
+    static func webSearchFallback(query: String, localIntent: SpotlightIntent?, enabled: Bool) -> String? {
+        guard enabled, !query.isEmpty else { return nil }
+        if case .fileSearch? = localIntent { return nil }
+        return query
+    }
+
 
     private func applicationMatches(for query: String, limit: Int) -> [SpotlightApplication] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -385,18 +390,26 @@ final class SpotlightViewModel {
     }
 
 
-    private func performSearch(query: String, leadingItems: [SpotlightPanelItem], webFallback: String? = nil) async {
-        let batch = await coordinator.search(query: query)
+    private func performSearch(
+        query: String, leadingItems: [SpotlightPanelItem], webFallback: String? = nil,
+        batch: SpotlightSearchBatch? = nil
+    ) async {
+        let resolvedBatch: SpotlightSearchBatch
+        if let batch {
+            resolvedBatch = batch
+        } else {
+            resolvedBatch = await coordinator.search(query: query)
+        }
         guard !Task.isCancelled, commandRun == nil else { return }
-        searchErrors = batch.errors
+        searchErrors = resolvedBatch.errors
         var seen = Set<String>()
         var results: [SpotlightPanelItem] = []
-        for result in batch.results {
+        for result in resolvedBatch.results {
             let item = SpotlightPanelItem.result(result)
             if seen.insert(item.id).inserted { results.append(item) }
         }
         let combined = leadingItems + results
-        if combined.isEmpty, batch.errors.isEmpty, let webFallback {
+        if combined.isEmpty, resolvedBatch.errors.isEmpty, let webFallback {
             startWebSearch(webFallback)
             return
         }
@@ -445,7 +458,7 @@ final class SpotlightViewModel {
                 id: "intent-weather", intent: intent, title: localizedString("Weather"),
                 amount: location ?? localizedString("Current location"), result: "…",
                 detail: day, systemImage: "cloud.sun")
-        case .mailSearch(let query, let date, _):
+        case .mailSearch(let query, let date, _, _):
             let label = !query.isEmpty ? query : date?.formatted(date: .abbreviated, time: .omitted) ?? localizedString("Mail")
             return SpotlightIntentCard(
                 id: "intent-mail-search", intent: intent, title: localizedString("Mail"),
@@ -600,20 +613,32 @@ final class SpotlightViewModel {
             do {
                 let results: [SpotlightResult]
                 let countOnly: Bool
+                var totalCount: Int?
                 switch intent {
-                case .mailSearch(let query, let date, let count):
-                    results = try await SpotlightMailSource().search(query: query, limit: 10_000, date: date)
+                case .mailSearch(let query, let date, let count, let limit):
+                    let batch = try await SpotlightMailSource().searchMail(
+                        query: query, date: date, limit: limit ?? 10_000
+                    )
+                    results = batch.hits.map { SpotlightMailSource.makeResult(from: $0) }
                     countOnly = count
+                    if count { totalCount = batch.total }
                 case .calendarSearch(let query, let date, let count):
-                    results = try await SpotlightCalendarSource().search(query: query, limit: 10_000, date: date)
+                    async let eventResults = SpotlightCalendarSource().search(query: query, limit: 10_000, date: date)
+                    async let reminderResults = SpotlightRemindersSource().search(query: query, limit: 10_000, date: date)
+                    let (events, reminders) = try await (eventResults, reminderResults)
+                    results = SpotlightCalendarSource.mergePersonalResults(
+                        events: events, reminders: reminders, query: query,
+                        reference: date ?? Date(), limit: 10_000
+                    )
                     countOnly = count
+                    if count { totalCount = events.count + reminders.count }
                 default:
                     return
                 }
                 guard let self, !Task.isCancelled, self.generation == token else { return }
                 if countOnly {
                     guard var card = self.makeIntentCard(for: intent) else { return }
-                    card.result = results.count.formatted()
+                    card.result = (totalCount ?? results.count).formatted()
                     card.copyValue = card.result
                     self.updateItems([.intent(card)])
                 } else if results.isEmpty, self.preferences.spotlightWebSearchEnabled,
@@ -782,6 +807,46 @@ final class SpotlightViewModel {
         if revealInFinder, result.kind == .file, let fileURL = result.url {
             NSWorkspace.shared.activateFileViewerSelecting([fileURL])
             onRequestHide?(false)
+            return
+        }
+        if result.kind == .message, Int(result.id) != nil {
+            Task { [weak self] in
+                do {
+                    let shown = try await SpotlightMailSource.openMessage(id: result.id)
+                    guard let self, !Task.isCancelled else { return }
+                    if shown {
+                        self.input = ""
+                        self.onRequestHide?(false)
+                    } else {
+                        self.statusIsError = true
+                        self.statusMessage = localizedString("The item could not be opened.")
+                    }
+                } catch {
+                    guard let self, !Task.isCancelled else { return }
+                    self.statusIsError = true
+                    self.statusMessage = error.localizedDescription
+                }
+            }
+            return
+        }
+        if result.kind == .event, let uid = SpotlightCalendarSource.eventUID(from: result.id) {
+            Task { [weak self] in
+                do {
+                    let shown = try await SpotlightCalendarSource.showEvent(uid: uid)
+                    guard let self, !Task.isCancelled else { return }
+                    if shown {
+                        self.input = ""
+                        self.onRequestHide?(false)
+                    } else {
+                        self.statusIsError = true
+                        self.statusMessage = localizedString("The item could not be opened.")
+                    }
+                } catch {
+                    guard let self, !Task.isCancelled else { return }
+                    self.statusIsError = true
+                    self.statusMessage = error.localizedDescription
+                }
+            }
             return
         }
         guard let target = result.actionURL ?? result.url else {

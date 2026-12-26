@@ -153,7 +153,7 @@ final class SpotlightSearchCoordinator {
     static let perSourceLimit = 5
 
     static let kindOrder: [SpotlightResultKind] = [
-        .application, .web, .file, .contact, .event, .reminder, .note, .message,
+        .application, .web, .contact, .event, .reminder, .note, .message, .file,
     ]
 
     private let preferences: Preferences

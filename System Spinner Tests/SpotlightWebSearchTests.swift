@@ -16,7 +16,7 @@ struct SpotlightWebSearchTests {
         #expect(SpotlightInterpreter.webSearchRequest("погода") == nil)
 
         let now = Date()
-        guard case .mailSearch(let mailQuery, let mailDate, let countMail)? = SpotlightInterpreter.personalQueryRequest(
+        guard case .mailSearch(let mailQuery, let mailDate, let countMail, let mailLimit)? = SpotlightInterpreter.personalQueryRequest(
             "Сколько сегодня писем в почте", now: now
         ) else {
             Issue.record("Expected a mail count")
@@ -25,6 +25,7 @@ struct SpotlightWebSearchTests {
         #expect(mailQuery.isEmpty)
         #expect(mailDate.map { Calendar.current.isDateInToday($0) } == true)
         #expect(countMail)
+        #expect(mailLimit == nil)
 
         guard case .calendarSearch(let calendarQuery, let calendarDate, let countEvents)? = SpotlightInterpreter.personalQueryRequest(
             "Какие встречи завтра", now: now
@@ -43,6 +44,42 @@ struct SpotlightWebSearchTests {
             return
         }
         #expect(person == "Марией")
+    }
+
+    @Test("Recent mail queries extract the sender and the result limit")
+    func recentMailQueries() {
+        for input in ["Найди последние 10 писем от Ярослава", "10 последних писем от Ярослава"] {
+            guard case .mailSearch(let query, let date, let countOnly, let limit)? =
+                SpotlightInterpreter.personalQueryRequest(input)
+            else {
+                Issue.record("Expected recent mail search for \(input)")
+                continue
+            }
+            #expect(query == "Ярослава")
+            #expect(date == nil)
+            #expect(!countOnly)
+            #expect(limit == 10)
+        }
+
+        let multilingual = [
+            "Show last 10 emails from Alice",
+            "Zeige die letzten 10 Mails von Alice",
+            "Montre les 10 dernières lettres d'Alice",
+            "Mostra le ultime 10 email da Alice",
+            "أظهر آخر 10 رسائل من ياروسلاف",
+            "最新の10件のメールを表示",
+            "显示最后10封邮件",
+        ]
+        for input in multilingual {
+            guard case .mailSearch(_, _, let countOnly, let limit)? =
+                SpotlightInterpreter.personalQueryRequest(input)
+            else {
+                Issue.record("Expected recent mail search for \(input)")
+                continue
+            }
+            #expect(!countOnly, "Input: \(input)")
+            #expect(limit == 10, "Input: \(input)")
+        }
     }
 
     @Test("Google redirect links and HTML entities are decoded")

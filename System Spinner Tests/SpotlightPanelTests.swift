@@ -129,7 +129,7 @@ struct SpotlightPanelSelectionTests {
 }
 
 
-@Suite("Spotlight command visibility")
+@Suite("Spotlight command visibility", .serialized)
 struct SpotlightCommandVisibilityTests {
     @Test("Finished output is cleared on hide while a running command is retained")
     @MainActor
@@ -215,5 +215,29 @@ struct SpotlightCommandVisibilityTests {
         #expect(viewModel.isInputLocked)
         viewModel.cancelCurrentAction()
         #expect(!viewModel.isInputLocked)
+    }
+}
+
+
+@Suite("Spotlight web fallback")
+struct SpotlightWebFallbackTests {
+    @Test("Any general empty query can fall back to the browser")
+    @MainActor
+    func generalQueryFallback() {
+        #expect(SpotlightViewModel.webSearchFallback(
+            query: "трапизанол", localIntent: nil, enabled: true
+        ) == "трапизанол")
+        #expect(SpotlightViewModel.webSearchFallback(
+            query: "Сколько у Сталлоне детей?", localIntent: nil, enabled: true
+        ) == "Сколько у Сталлоне детей?")
+        #expect(SpotlightViewModel.webSearchFallback(
+            query: "трапизанол", localIntent: nil, enabled: false
+        ) == nil)
+        #expect(SpotlightViewModel.webSearchFallback(
+            query: "отчёт", localIntent: .fileSearch("отчёт"), enabled: true
+        ) == nil)
+        #expect(SpotlightViewModel.webSearchFallback(
+            query: "", localIntent: nil, enabled: true
+        ) == nil)
     }
 }

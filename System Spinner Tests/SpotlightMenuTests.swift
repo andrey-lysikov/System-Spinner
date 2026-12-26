@@ -19,7 +19,7 @@ struct SpotlightMenuTests {
         }
         preferences.usesCustomSpotlight = false
 
-        let controller = AppMenuController()
+        let controller = AppMenuController(downloadedModelsProvider: { [] })
         controller.rebuild()
         guard let index = controller.menu.items.firstIndex(where: { $0.title == localizedString("Spotlight Panel") }) else {
             Issue.record("Spotlight Panel item is missing")

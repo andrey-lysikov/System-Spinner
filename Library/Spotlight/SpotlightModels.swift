@@ -133,7 +133,7 @@ enum SpotlightIntent: Equatable {
     case worldClock(zone: String)
     case dateAnswer(String)
     case weather(location: String?, date: Date)
-    case mailSearch(query: String, date: Date?, countOnly: Bool)
+    case mailSearch(query: String, date: Date?, countOnly: Bool, limit: Int?)
     case calendarSearch(query: String, date: Date?, countOnly: Bool)
     case webSearch(String)
     case timer(minutes: Double)

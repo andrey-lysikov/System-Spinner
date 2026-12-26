@@ -36,7 +36,10 @@ struct SpotlightClassicInterpreterTests {
         #expect(expression == "2 + 2 * 3")
         #expect(localizedNumber(value) == 8)
 
-        for (input, expected) in [("15% of 200", 30.0), ("15% от 200", 30.0), ("+10% к 300", 330.0), ("-5% от 200", 190.0)] {
+        for (input, expected) in [
+            ("15% of 200", 30.0), ("15% от 200", 30.0), ("+10% к 300", 330.0), ("-5% от 200", 190.0),
+            ("682700-15%", 580_295.0), ("682700 + 15%", 785_105.0), ("100-12,5%", 87.5), ("200 * 15%", 30.0),
+        ] {
             let intent = SpotlightInterpreter.interpret(input, features: .init())
             guard case .calculation(_, let result)? = intent else {
                 Issue.record("Expected percentage calculation for \(input)")
@@ -162,6 +165,78 @@ struct SpotlightClassicInterpreterTests {
 
         #expect(SpotlightInterpreter.interpret("100usd in usd", features: .init()) == nil)
         #expect(SpotlightInterpreter.interpret("100 ₽", features: .init()) == nil)
+    }
+
+    @Test func writtenAmountsAndCurrencyWords() {
+        #expect(SpotlightInterpreter.numberWordsToDigits("триста долларов") == "300 долларов")
+        #expect(SpotlightInterpreter.numberWordsToDigits("пятьсот тысяч рублей") == "500000 рублей")
+        #expect(SpotlightInterpreter.numberWordsToDigits("two million three hundred thousand") == "2300000")
+        #expect(SpotlightInterpreter.numberWordsToDigits("100 долларов") == "100 долларов")
+        #expect(SpotlightInterpreter.numberWordsToDigits("dreihundertfünfundzwanzig euro") == "325 euro")
+        #expect(SpotlightInterpreter.numberWordsToDigits("zweitausend euro") == "2000 euro")
+        #expect(SpotlightInterpreter.numberWordsToDigits("quatre-vingt-dix euros") == "90 euros")
+        #expect(SpotlightInterpreter.numberWordsToDigits("trente-trois euros") == "33 euros")
+        #expect(SpotlightInterpreter.numberWordsToDigits("trecento euro") == "300 euro")
+        #expect(SpotlightInterpreter.numberWordsToDigits("ventuno euro") == "21 euro")
+        #expect(SpotlightInterpreter.numberWordsToDigits("venticinque euro") == "25 euro")
+        #expect(SpotlightInterpreter.numberWordsToDigits("settantotto euro") == "78 euro")
+        #expect(SpotlightInterpreter.numberWordsToDigits("ثلاثة وعشرون دولار") == "23 دولار")
+        #expect(SpotlightInterpreter.numberWordsToDigits("أحد عشر دولار") == "11 دولار")
+        #expect(SpotlightInterpreter.numberWordsToDigits("三百二十 юаней") == "320 юаней")
+        #expect(SpotlightInterpreter.numberWordsToDigits("三百万 юаней") == "3000000 юаней")
+        #expect(SpotlightInterpreter.numberWordsToDigits("百二十 юаней") == "120 юаней")
+        let hugeAmount = SpotlightInterpreter.numberWordsToDigits("billion billion billion usd")
+        #expect(!hugeAmount.hasPrefix("billion"))
+        #expect(hugeAmount.hasSuffix(" usd"))
+
+        for (word, code) in [
+            ("дол", "USD"), ("долл", "USD"), ("доллары", "USD"), ("бакс", "USD"), ("баксов", "USD"),
+            ("юан", "CNY"), ("yuan", "CNY"), ("иена", "JPY"), ("иены", "JPY"),
+            ("йен", "JPY"), ("йенов", "JPY"), ("yens", "JPY"),
+        ] {
+            guard case .conversion(_, let from, _)? = SpotlightInterpreter.interpret("1 \(word)", features: .init()) else {
+                Issue.record("Expected currency conversion for \(word)")
+                continue
+            }
+            #expect(from == code)
+        }
+
+        guard case .conversion(let amount, let from, let to)? = SpotlightInterpreter.interpret("триста долларов", features: .init()) else {
+            Issue.record("Expected written-amount conversion")
+            return
+        }
+        #expect(amount == 300)
+        #expect(from == "USD")
+        #expect(to == "RUB")
+
+        guard case .conversion(let symbolAmount, let symbolFrom, let symbolTo)? = SpotlightInterpreter.interpret("триста $", features: .init()) else {
+            Issue.record("Expected symbol conversion with a written amount")
+            return
+        }
+        #expect(symbolAmount == 300)
+        #expect(symbolFrom == "USD")
+        #expect(symbolTo == "RUB")
+
+        guard case .conversion(let euroAmount, let euroFrom, let euroTo)? = SpotlightInterpreter.interpret("300 долларов в евро", features: .init()) else {
+            Issue.record("Expected word currency conversion")
+            return
+        }
+        #expect(euroAmount == 300)
+        #expect(euroFrom == "USD")
+        #expect(euroTo == "EUR")
+
+        guard case .conversion(let germanAmount, let germanFrom, _)? = SpotlightInterpreter.interpret("dreihundert euro", features: .init()) else {
+            Issue.record("Expected German word conversion")
+            return
+        }
+        #expect(germanAmount == 300)
+        #expect(germanFrom == "EUR")
+
+        guard case .unitConversion(let kilometerAmount, _, _, _)? = SpotlightInterpreter.interpret("триста километров", features: .init()) else {
+            Issue.record("Expected unit conversion with a written amount")
+            return
+        }
+        #expect(kilometerAmount == 300)
     }
 
     @Test func timeDateAndTimerRequests() {

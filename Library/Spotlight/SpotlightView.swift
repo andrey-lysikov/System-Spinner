@@ -203,7 +203,7 @@ struct SpotlightView: View {
             if !viewModel.searchErrors.isEmpty {
                 Text(viewModel.searchErrors.joined(separator: "\n"))
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(Color.accentCritical)
                     .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
@@ -211,7 +211,7 @@ struct SpotlightView: View {
             if let status = viewModel.statusMessage {
                 Text(verbatim: status)
                     .font(.callout)
-                    .foregroundStyle(viewModel.statusIsError ? Color.orange : Color.green)
+                    .foregroundStyle(viewModel.statusIsError ? Color.accentCritical : Color.accentNormal)
                     .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
@@ -306,13 +306,13 @@ private struct SpotlightItemRow: View {
         .background {
             if isSelected && showsSelection {
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(Color.accentColor.opacity(0.22))
+                    .fill(Color.accentNormal.opacity(0.22))
             }
         }
         .overlay {
             if isSelected && showsSelection {
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .strokeBorder(Color.accentColor.opacity(0.35), lineWidth: 1)
+                    .strokeBorder(Color.accentNormal.opacity(0.35), lineWidth: 1)
             }
         }
         .accessibilityElement(children: .combine)
@@ -329,31 +329,70 @@ private struct SpotlightItemRow: View {
         switch item {
         case .application(let app):
             Image(nsImage: app.icon)
+                .renderingMode(.original)
                 .resizable()
                 .interpolation(.high)
                 .frame(width: 32, height: 32)
-        case .command(let invocation):
-            Image(systemName: invocation.mode == .terminal ? "terminal.fill" : "terminal")
-                .font(.system(size: 20))
-                .foregroundStyle(.secondary)
-                .frame(width: 32, height: 32)
+        case .command:
+            applicationIcon(path: Self.terminalApplicationPath, size: 32)
         case .intent(let card):
-            Image(systemName: card.systemImage)
-                .font(.system(size: 24))
-                .foregroundStyle(Color.accentColor)
-                .frame(width: 34, height: 34)
+            if let path = Self.applicationPath(for: card.intent) {
+                applicationIcon(path: path, size: 34)
+            } else {
+                Image(systemName: card.systemImage)
+                    .font(.system(size: 24))
+                    .foregroundStyle(Color.accentNormal)
+                    .frame(width: 34, height: 34)
+            }
         case .result(let result):
-            if result.kind == .file, let url = result.url, url.isFileURL {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: 30, height: 30)
+            if [.file, .application].contains(result.kind), let url = result.url, url.isFileURL {
+                applicationIcon(url: url, size: 30)
+            } else if let path = Self.applicationPath(for: result.kind) {
+                applicationIcon(path: path, size: 30)
             } else {
                 Image(systemName: Self.symbol(for: result.kind))
                     .font(.system(size: 20))
                     .foregroundStyle(.secondary)
                     .frame(width: 30, height: 30)
             }
+        }
+    }
+
+    private static let terminalApplicationPath = "/System/Applications/Utilities/Terminal.app"
+
+    private func applicationIcon(path: String, size: CGFloat) -> some View {
+        applicationIcon(url: URL(fileURLWithPath: path), size: size)
+    }
+
+    private func applicationIcon(url: URL, size: CGFloat) -> some View {
+        Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+            .renderingMode(.original)
+            .resizable()
+            .interpolation(.high)
+            .frame(width: size, height: size)
+    }
+
+    private static func applicationPath(for kind: SpotlightResultKind) -> String? {
+        switch kind {
+        case .contact: "/System/Applications/Contacts.app"
+        case .event: "/System/Applications/Calendar.app"
+        case .reminder: "/System/Applications/Reminders.app"
+        case .note: "/System/Applications/Notes.app"
+        case .message: "/System/Applications/Mail.app"
+        case .application, .file, .web: nil
+        }
+    }
+
+    private static func applicationPath(for intent: SpotlightIntent) -> String? {
+        switch intent {
+        case .weather: "/System/Applications/Weather.app"
+        case .mailSearch: "/System/Applications/Mail.app"
+        case .calendarSearch, .event, .calendarEvent: "/System/Applications/Calendar.app"
+        case .timer: "/System/Applications/Clock.app"
+        case .note: "/System/Applications/Notes.app"
+        case .reminder: "/System/Applications/Reminders.app"
+        case .openSystemSettings: "/System/Applications/System Settings.app"
+        default: nil
         }
     }
 
@@ -448,7 +487,7 @@ private struct SpotlightItemRow: View {
             }
             if isCopied {
                 Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
+                    .foregroundStyle(Color.accentNormal)
                     .font(.callout)
             } else if isSelected {
                 Text(verbatim: actionHint)
@@ -513,4 +552,10 @@ private struct SpotlightMaterialBackground: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
+}
+
+
+private extension Color {
+    static var accentNormal: Color { Color(nsColor: AccentPalette.normal) }
+    static var accentCritical: Color { Color(nsColor: AccentPalette.critical) }
 }

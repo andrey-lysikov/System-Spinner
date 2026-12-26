@@ -193,12 +193,11 @@ enum SpotlightTerminalLauncher {
         let output = try await SpotlightJXA.run(
             """
             const terminal = Application('Terminal');
+            terminal.activate();
             if (terminal.windows.length > 0) {
-                terminal.activate();
-                terminal.doScript(\(SpotlightJXA.literal(command)), {in: terminal.windows[0]});
+                terminal.doScript(\(SpotlightJXA.literal(command)), {nextTo: terminal.windows[0]});
             } else {
                 terminal.doScript(\(SpotlightJXA.literal(command)));
-                terminal.activate();
             }
             return 'ok';
             """)

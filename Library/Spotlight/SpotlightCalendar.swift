@@ -203,7 +203,9 @@ final class SpotlightCalendarSource: SpotlightSearchSource {
 
         let reference = date ?? now
         let snapshots = events.compactMap { event -> SpotlightEventSnapshot? in
-            if let date, !calendar.isDate(event.startDate, inSameDayAs: date) { return nil }
+            if let date, !Self.overlapsDay(
+                start: event.startDate, end: event.endDate ?? event.startDate, day: date, calendar: calendar
+            ) { return nil }
             let score = SpotlightRelevance.score(
                 title: event.title ?? "", subtitle: event.location ?? "", detail: event.notes ?? "", query: trimmed
             )
@@ -227,6 +229,35 @@ final class SpotlightCalendarSource: SpotlightSearchSource {
         }
 
         return Array(ordered.prefix(limit).map { Self.makeResult(from: $0.snapshot) })
+    }
+
+    static func overlapsDay(start: Date, end: Date, day: Date, calendar: Calendar = .current) -> Bool {
+        let dayStart = calendar.startOfDay(for: day)
+        guard let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) else { return false }
+        if start == end { return start >= dayStart && start < dayEnd }
+        return start < dayEnd && end > dayStart
+    }
+
+    static func mergePersonalResults(
+        events: [SpotlightResult], reminders: [SpotlightResult], query: String, reference: Date, limit: Int
+    ) -> [SpotlightResult] {
+        let ranked = (events + reminders).sorted { lhs, rhs in
+            let leftScore = SpotlightRelevance.score(
+                title: lhs.title, subtitle: lhs.subtitle, detail: lhs.detail, query: query
+            )
+            let rightScore = SpotlightRelevance.score(
+                title: rhs.title, subtitle: rhs.subtitle, detail: rhs.detail, query: query
+            )
+            if leftScore != rightScore { return leftScore > rightScore }
+            let leftDate = lhs.date ?? .distantFuture
+            let rightDate = rhs.date ?? .distantFuture
+            let leftProximity = abs(leftDate.timeIntervalSince(reference))
+            let rightProximity = abs(rightDate.timeIntervalSince(reference))
+            if leftProximity != rightProximity { return leftProximity < rightProximity }
+            if leftDate != rightDate { return leftDate < rightDate }
+            return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
+        }
+        return Array(ranked.prefix(limit))
     }
 
     static func deduplicate(_ events: [SpotlightEventSnapshot], now: Date) -> [SpotlightEventSnapshot] {
@@ -260,7 +291,6 @@ final class SpotlightCalendarSource: SpotlightSearchSource {
             SpotlightFormatting.nonEmpty(snapshot.calendarTitle),
             SpotlightFormatting.nonEmpty(snapshot.notes).map { SpotlightFormatting.clipped($0, to: 120) },
         ].compactMap { $0 }
-        let actionURL = URL(string: "calshow:\(snapshot.start.timeIntervalSinceReferenceDate)")
         return SpotlightResult(
             id: "\(snapshot.identifier)#\(Int(snapshot.start.timeIntervalSince1970))",
             kind: .event,
@@ -268,8 +298,8 @@ final class SpotlightCalendarSource: SpotlightSearchSource {
             subtitle: dateText,
             detail: SpotlightFormatting.clipped(details.joined(separator: " • "), to: 260),
             date: snapshot.start,
-            url: actionURL,
-            actionURL: actionURL,
+            url: nil,
+            actionURL: nil,
             preview: .calendar(
                 SpotlightICS.event(
                     uid: snapshot.identifier.isEmpty ? UUID().uuidString : snapshot.identifier,
@@ -299,6 +329,46 @@ final class SpotlightCalendarSource: SpotlightSearchSource {
         timeFormatter.timeStyle = .short
         return "\(startString) – \(timeFormatter.string(from: end))"
     }
+
+    static func eventUID(from resultID: String) -> String? {
+        guard let separator = resultID.firstIndex(of: "#") else { return nil }
+        let uid = String(resultID[resultID.startIndex..<separator])
+        return uid.isEmpty ? nil : uid
+    }
+
+    static func showScript(uid: String) -> String {
+        """
+            const C = Application('Calendar');
+            const uid = \(SpotlightJXA.literal(uid));
+            for (const calendar of C.calendars()) {
+              try {
+                const events = calendar.events.whose({ uid: { _equals: uid } })();
+                if (events.length) {
+                  C.show(events[0]);
+                  return 'OK';
+                }
+              } catch (e) {}
+            }
+            return 'NONE';
+            """
+    }
+
+    static func showEvent(uid: String) async throws -> Bool {
+        let output: String
+        do {
+            output = try await SpotlightJXA.run(showScript(uid: uid), timeout: 10)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            if Task.isCancelled { throw CancellationError() }
+            throw SpotlightOperationError(message: SpotlightJXA.failure(error.localizedDescription, app: "Calendar"))
+        }
+        if output.hasPrefix("ERROR:") {
+            if output.contains("-1743") { throw SpotlightSearchError.permissionDenied(.calendar) }
+            throw SpotlightOperationError(message: SpotlightJXA.failure(output, app: "Calendar"))
+        }
+        return output.trimmingCharacters(in: .whitespacesAndNewlines) == "OK"
+    }
 }
 
 @MainActor
@@ -308,22 +378,26 @@ final class SpotlightRemindersSource: SpotlightSearchSource {
     init() {}
 
     func search(query: String, limit: Int) async throws -> [SpotlightResult] {
+        try await search(query: query, limit: limit, date: nil)
+    }
+
+    func search(query: String, limit: Int, date: Date?) async throws -> [SpotlightResult] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, limit > 0 else { return [] }
+        guard !trimmed.isEmpty || date != nil, limit > 0 else { return [] }
         guard await SpotlightEventKit.ensureAccess(.reminder) else {
             throw SpotlightSearchError.permissionDenied(.reminders)
         }
         try Task.checkCancellation()
 
         let store = SpotlightEventKit.store
+        let calendar = Calendar.current
+        let dayStart = date.map { calendar.startOfDay(for: $0) }
+        let dayEnd = dayStart.flatMap { calendar.date(byAdding: .day, value: 1, to: $0) }
         let predicate = store.predicateForIncompleteReminders(
-            withDueDateStarting: nil, ending: nil, calendars: nil
+            withDueDateStarting: dayStart, ending: dayEnd, calendars: nil
         )
         let snapshots = await Self.fetchSnapshots(SpotlightReminderFetch(store: store, predicate: predicate))
-        let found = snapshots.filter { snapshot in
-            snapshot.title.range(of: trimmed, options: [.caseInsensitive, .diacriticInsensitive]) != nil
-                || snapshot.notes.range(of: trimmed, options: [.caseInsensitive, .diacriticInsensitive]) != nil
-        }
+        let found = Self.filterSnapshots(snapshots, query: trimmed, date: date, calendar: calendar)
         try Task.checkCancellation()
 
         let ranked: [(snapshot: SpotlightReminderSnapshot, score: Int)] = found.map { snapshot in
@@ -340,6 +414,19 @@ final class SpotlightRemindersSource: SpotlightSearchSource {
         }
 
         return Array(ranked.prefix(limit).map { Self.makeResult(from: $0.snapshot) })
+    }
+
+    static func filterSnapshots(
+        _ snapshots: [SpotlightReminderSnapshot], query: String, date: Date?, calendar: Calendar = .current
+    ) -> [SpotlightReminderSnapshot] {
+        snapshots.filter { snapshot in
+            if let date {
+                guard let due = snapshot.due, calendar.isDate(due, inSameDayAs: date) else { return false }
+            }
+            return query.isEmpty
+                || snapshot.title.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+                || snapshot.notes.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+        }
     }
 
     nonisolated private static func fetchSnapshots(_ request: SpotlightReminderFetch) async -> [SpotlightReminderSnapshot] {

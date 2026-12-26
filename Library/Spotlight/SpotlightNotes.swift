@@ -19,21 +19,6 @@ final class SpotlightNotesSource: SpotlightSearchSource {
 
     init() {}
 
-    static let prelude = #"""
-        const LATIN = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ж: 'zh', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n',
-          о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'kh', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'shch', ъ: '', ы: 'y', ь: '',
-          э: 'e', ю: 'yu', я: 'ya' };
-        function plain(s) { return (s || '').toLowerCase().replace(/ё/g, 'е'); }
-        function latin(s) { return s.replace(/[а-я]/g, c => LATIN[c] || c); }
-        function fold(s) { return latin(plain(s)); }
-        function cut(q) {
-          const words = plain(q).split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 1);
-          const long = words.filter(w => w.length > 2);
-          return (long.length ? long : words).map(w => w.length >= 7 ? w.slice(0, -2) : w.length >= 5 ? w.slice(0, -1) : w);
-        }
-        function stems(q) { return cut(q).map(latin); }
-        """#
-
     static func searchScript(query: String, limit: Int) -> String {
         let count = max(1, limit)
         return """
@@ -80,7 +65,7 @@ final class SpotlightNotesSource: SpotlightSearchSource {
         let output: String
         do {
             output = try await SpotlightJXA.run(
-                prelude: Self.prelude, Self.searchScript(query: trimmed, limit: limit), timeout: 25
+                prelude: SpotlightJXA.textPrelude, Self.searchScript(query: trimmed, limit: limit), timeout: 25
             )
         } catch is CancellationError {
             throw CancellationError()
