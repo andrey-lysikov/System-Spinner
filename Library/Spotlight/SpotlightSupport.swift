@@ -1,6 +1,7 @@
 //  Copyright © AndreyLysikov
 //  SPDX-License-Identifier: Apache-2.0
 
+import Contacts
 import Foundation
 import Synchronization
 
@@ -253,6 +254,89 @@ private struct SpotlightProcessBoxResult: Sendable {
     let output: String
     let status: Int32
     let timedOut: Bool
+}
+
+enum SpotlightPermission: CaseIterable {
+    case files
+    case contacts
+    case events
+    case reminders
+    case notes
+    case mail
+    case weather
+    case terminal
+    case notifications
+}
+
+@MainActor
+enum SpotlightPermissions {
+    static func enabledPermissions() -> [SpotlightPermission] {
+        let preferences = Preferences.shared
+        var enabled: Set<SpotlightPermission> = [.notifications]
+        if SpinnerCatalog.style(validating: preferences.spinnerName).isDrawn {
+            enabled.insert(.weather)
+        }
+        if preferences.usesCustomSpotlight {
+            if preferences.spotlightFilesEnabled { enabled.insert(.files) }
+            if preferences.spotlightContactsEnabled { enabled.insert(.contacts) }
+            if preferences.spotlightCalendarEnabled { enabled.formUnion([.events, .reminders]) }
+            if preferences.spotlightNotesEnabled { enabled.insert(.notes) }
+            if preferences.spotlightMailEnabled { enabled.insert(.mail) }
+            if preferences.spotlightWeatherEnabled { enabled.insert(.weather) }
+            if preferences.spotlightCommandsEnabled { enabled.insert(.terminal) }
+            if preferences.spotlightActionsEnabled {
+                enabled.formUnion([.events, .reminders, .notes, .notifications])
+            }
+        }
+        return SpotlightPermission.allCases.filter { enabled.contains($0) }
+    }
+
+    static func requestEnabled() {
+        request(enabledPermissions())
+    }
+
+    static func request(_ permissions: [SpotlightPermission]) {
+        guard !permissions.isEmpty else { return }
+        Task {
+            for permission in permissions {
+                await perform(permission)
+            }
+        }
+    }
+
+    static func automationProbeScript(application: String) -> String {
+        """
+        const target = Application(\(SpotlightJXA.literal(application)));
+        target.name();
+        return 'OK';
+        """
+    }
+
+    private static func perform(_ permission: SpotlightPermission) async {
+        switch permission {
+        case .files:
+            SpotlightFileAccess.requestStandardFolders()
+        case .contacts:
+            let store = CNContactStore()
+            if CNContactStore.authorizationStatus(for: .contacts) == .notDetermined {
+                _ = try? await store.requestAccess(for: .contacts)
+            }
+        case .events:
+            _ = await SpotlightEventKit.ensureAccess(.event)
+        case .reminders:
+            _ = await SpotlightEventKit.ensureAccess(.reminder)
+        case .notes:
+            _ = try? await SpotlightJXA.run(automationProbeScript(application: "Notes"), timeout: 10)
+        case .mail:
+            _ = try? await SpotlightJXA.run(automationProbeScript(application: "Mail"), timeout: 10)
+        case .weather:
+            SkyWeatherService.shared.requestLocationAuthorization()
+        case .terminal:
+            _ = try? await SpotlightJXA.run(automationProbeScript(application: "Terminal"), timeout: 10)
+        case .notifications:
+            await NotificationService.shared.requestAuthorization()
+        }
+    }
 }
 
 enum SpotlightJXA {

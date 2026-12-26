@@ -57,7 +57,6 @@ struct SpotlightContactSnapshot: Sendable {
     }
 }
 
-@MainActor
 final class SpotlightContactsSource: SpotlightSearchSource {
     let source: SpotlightSource = .contacts
 
@@ -67,14 +66,11 @@ final class SpotlightContactsSource: SpotlightSearchSource {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, limit > 0 else { return [] }
 
-        let store = CNContactStore()
-        if CNContactStore.authorizationStatus(for: .contacts) != .authorized {
-            _ = try? await store.requestAccess(for: .contacts)
-        }
         guard CNContactStore.authorizationStatus(for: .contacts) == .authorized else {
             throw SpotlightSearchError.permissionDenied(.contacts)
         }
         try Task.checkCancellation()
+        let store = CNContactStore()
 
         let keys = [
             CNContactIdentifierKey, CNContactGivenNameKey, CNContactFamilyNameKey, CNContactOrganizationNameKey,

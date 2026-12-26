@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         UNUserNotificationCenter.current().delegate = self
         statusItemController.start()
+        SpotlightPermissions.requestEnabled()
         if Preferences.shared.usesCustomSpotlight {
             SpotlightPanelController.shared.start()
             KeyboardController.shared.startSpotlightHotkey()
@@ -86,11 +87,15 @@ final class NotificationService: Sendable {
 
     private init() {}
 
+    func requestAuthorization() async {
+        _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
+    }
+
     func send(title: String, body: String = "", action: NotificationAction? = nil) {
         let center = UNUserNotificationCenter.current()
-
-        center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
-            guard granted else { return }
+        Task {
+            let settings = await center.notificationSettings()
+            guard [.authorized, .provisional].contains(settings.authorizationStatus) else { return }
 
             let content = UNMutableNotificationContent()
             content.title = title
@@ -110,7 +115,7 @@ final class NotificationService: Sendable {
                 content.categoryIdentifier = "ACTION.\(action.rawValue)"
             }
 
-            center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+            try? await center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
         }
     }
 }

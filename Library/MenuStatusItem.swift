@@ -198,15 +198,32 @@ private enum CustomSpotlightFeature: Int, CaseIterable {
         case .actions: \.spotlightActionsEnabled
         }
     }
+
+    var permissions: [SpotlightPermission] {
+        switch self {
+        case .commands: [.terminal]
+        case .weather: [.weather]
+        case .files: [.files]
+        case .contacts: [.contacts]
+        case .calendar: [.events, .reminders]
+        case .notes: [.notes]
+        case .mail: [.mail]
+        case .actions: [.events, .reminders, .notes, .notifications]
+        case .applications, .calculator, .converters, .time, .webSearch: []
+        }
+    }
 }
 
 @MainActor
 final class AppMenuController: NSObject {
     weak var delegate: AppMenuControllerDelegate?
 
+    private let permissionRequester: ([SpotlightPermission]) -> Void
 
     init(
+        permissionRequester: @escaping ([SpotlightPermission]) -> Void = { SpotlightPermissions.request($0) }
     ) {
+        self.permissionRequester = permissionRequester
         super.init()
         }
     }
@@ -509,6 +526,7 @@ final class AppMenuController: NSObject {
         if preferences.usesCustomSpotlight {
             SpotlightPanelController.shared.start()
             KeyboardController.shared.startSpotlightHotkey()
+            permissionRequester(SpotlightPermissions.enabledPermissions())
         } else {
             KeyboardController.shared.stopSpotlightHotkey()
             SpotlightPanelController.shared.stop()
@@ -520,6 +538,9 @@ final class AppMenuController: NSObject {
         guard let feature = CustomSpotlightFeature(rawValue: sender.tag) else { return }
         preferences[keyPath: feature.keyPath].toggle()
         sender.state = preferences[keyPath: feature.keyPath] ? .on : .off
+        if preferences[keyPath: feature.keyPath] {
+            permissionRequester(feature.permissions)
+        }
         SpotlightPanelController.shared.viewModel.panelDidShow()
     }
 
@@ -583,6 +604,9 @@ final class AppMenuController: NSObject {
     @objc private func changeSpinner(sender: NSMenuItem) {
         selectExclusively(sender)
         preferences.spinnerName = SpinnerCatalog.style(validating: sender.title).name
+        if SpinnerCatalog.style(validating: preferences.spinnerName).isDrawn {
+            permissionRequester([.weather])
+        }
         refreshSpinnerState()
         delegate?.appMenuDidChangeSpinnerAppearance(self)
     }

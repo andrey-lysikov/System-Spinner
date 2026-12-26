@@ -147,13 +147,8 @@ enum SpotlightMetadataQueryRunner {
     }
 }
 
-@MainActor
 enum SpotlightFileAccess {
-    private static var didRequest = false
-
     static func requestStandardFolders() {
-        guard !didRequest else { return }
-        didRequest = true
         for name in ["Documents", "Desktop", "Downloads"] {
             let url = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(name, isDirectory: true)
             _ = try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)
@@ -170,7 +165,6 @@ final class SpotlightFilesSource: SpotlightSearchSource {
     func search(query: String, limit: Int) async throws -> [SpotlightResult] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, limit > 0 else { return [] }
-        SpotlightFileAccess.requestStandardFolders()
         let binary = URL(fileURLWithPath: "/usr/bin/mdfind")
         var mapped: [SpotlightResult] = []
         var seen = Set<String>()

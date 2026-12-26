@@ -1089,7 +1089,8 @@ final class SpotlightViewModel {
             }
             let center = UNUserNotificationCenter.current()
             do {
-                let allowed = try await center.requestAuthorization(options: [.alert, .sound])
+                let settings = await center.notificationSettings()
+                let allowed = [.authorized, .provisional].contains(settings.authorizationStatus)
                 guard allowed else {
                     self.statusIsError = true
                     self.statusMessage = localizedString("Notifications are off. Allow them in System Settings.")

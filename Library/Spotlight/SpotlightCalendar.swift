@@ -8,7 +8,7 @@ import Foundation
 enum SpotlightEventKit {
     static let store = EKEventStore()
 
-    static func hasFullAccess(_ type: EKEntityType) -> Bool {
+    nonisolated static func hasFullAccess(_ type: EKEntityType) -> Bool {
         EKEventStore.authorizationStatus(for: type) == .fullAccess
     }
 
@@ -180,7 +180,6 @@ struct SpotlightReminderSnapshot: Sendable {
     }
 }
 
-@MainActor
 final class SpotlightCalendarSource: SpotlightSearchSource {
     let source: SpotlightSource = .calendar
 
@@ -193,7 +192,7 @@ final class SpotlightCalendarSource: SpotlightSearchSource {
     func search(query: String, limit: Int, date: Date?, endDate: Date? = nil) async throws -> [SpotlightResult] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || date != nil, limit > 0 else { return [] }
-        guard await SpotlightEventKit.ensureAccess(.event) else {
+        guard SpotlightEventKit.hasFullAccess(.event) else {
             throw SpotlightSearchError.permissionDenied(.calendar)
         }
         try Task.checkCancellation()
@@ -210,7 +209,7 @@ final class SpotlightCalendarSource: SpotlightSearchSource {
             start = calendar.date(byAdding: .year, value: -1, to: now) ?? now.addingTimeInterval(-31_536_000)
             end = calendar.date(byAdding: .year, value: 2, to: now) ?? now.addingTimeInterval(63_072_000)
         }
-        let store = SpotlightEventKit.store
+        let store = EKEventStore()
         let events = store.events(matching: store.predicateForEvents(withStart: start, end: end, calendars: nil))
 
         let reference = date ?? now
@@ -393,7 +392,6 @@ final class SpotlightCalendarSource: SpotlightSearchSource {
     }
 }
 
-@MainActor
 final class SpotlightRemindersSource: SpotlightSearchSource {
     let source: SpotlightSource = .reminders
 
@@ -406,12 +404,12 @@ final class SpotlightRemindersSource: SpotlightSearchSource {
     func search(query: String, limit: Int, date: Date?, endDate: Date? = nil) async throws -> [SpotlightResult] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || date != nil, limit > 0 else { return [] }
-        guard await SpotlightEventKit.ensureAccess(.reminder) else {
+        guard SpotlightEventKit.hasFullAccess(.reminder) else {
             throw SpotlightSearchError.permissionDenied(.reminders)
         }
         try Task.checkCancellation()
 
-        let store = SpotlightEventKit.store
+        let store = EKEventStore()
         let calendar = Calendar.current
         let dayStart = date.map { calendar.startOfDay(for: $0) }
         let lastDay = (endDate ?? date).map { calendar.startOfDay(for: $0) }

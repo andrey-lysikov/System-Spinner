@@ -162,13 +162,17 @@ final class SkyLocator: NSObject, CLLocationManagerDelegate {
         manager.desiredAccuracy = kCLLocationAccuracyKilometer
     }
 
+    func requestAuthorization() {
+        if manager.authorizationStatus == .notDetermined {
+            manager.requestWhenInUseAuthorization()
+        }
+    }
+
     func locate(_ completion: @escaping (SkyLocation.Coordinate?) -> Void) {
         pending.append(completion)
         guard pending.count == 1 else { return }
         switch manager.authorizationStatus {
-        case .notDetermined:
-            manager.requestWhenInUseAuthorization()
-        case .denied, .restricted:
+        case .notDetermined, .denied, .restricted:
             finish(nil)
         default:
             manager.requestLocation()
@@ -270,6 +274,10 @@ final class SkyWeatherService {
 
     var sky: SkyIcon.State {
         SkyIcon.now(location: location, weather: current)
+    }
+
+    func requestLocationAuthorization() {
+        locator.requestAuthorization()
     }
 
     func currentLocation() async -> SkyLocation.Coordinate? {

@@ -366,7 +366,7 @@ enum SpotlightPersonalActions {
         guard end > start else {
             throw SpotlightOperationError(message: localizedString("Event end date must be after the start date."))
         }
-        guard await SpotlightEventKit.ensureAccess(.event) else {
+        guard SpotlightEventKit.hasFullAccess(.event) else {
             throw SpotlightSearchError.permissionDenied(.calendar)
         }
         let store = SpotlightEventKit.store
@@ -414,7 +414,7 @@ enum SpotlightPersonalActions {
         guard let cleanTitle = SpotlightFormatting.nonEmpty(title) else {
             throw SpotlightOperationError(message: localizedString("Enter a title for the reminder."))
         }
-        guard await SpotlightEventKit.ensureAccess(.reminder) else {
+        guard SpotlightEventKit.hasFullAccess(.reminder) else {
             throw SpotlightSearchError.permissionDenied(.reminders)
         }
         let store = SpotlightEventKit.store
