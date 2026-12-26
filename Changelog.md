@@ -3,6 +3,7 @@
 ## 7.0
 
 - Spotlight panel for apps, commands, and local tools with macOS spelling correction
+- Sun & Moon spinner redraws with the time of day, moon phase, and local weather
 - Menu optimisation
 - Bugfix
 

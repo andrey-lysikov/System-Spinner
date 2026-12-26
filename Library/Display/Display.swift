@@ -58,7 +58,8 @@ final class AppleDisplay: Display {
     }
 
     override func setBrightness(valueBrightness: Float) {
-        displayQueue.sync {
+        let identifier = identifier
+        displayQueue.async {
             _ = DisplayServicesSetBrightness(identifier, valueBrightness / 100)
         }
     }
