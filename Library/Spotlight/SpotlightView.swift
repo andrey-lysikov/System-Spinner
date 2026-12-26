@@ -95,19 +95,6 @@ struct SpotlightView: View {
                     .accessibilityLabel(localizedString("Searching"))
             }
 
-            if viewModel.selectedPreview != nil {
-                Button {
-                    viewModel.togglePreview()
-                } label: {
-                    Image(systemName: "eye")
-                        .font(.system(size: 16))
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .help(localizedString("Quick Look"))
-                .accessibilityLabel(localizedString("Quick Look"))
-            }
-
             if !viewModel.input.isEmpty || viewModel.showsActivity || viewModel.commandRun != nil {
                 Button(action: viewModel.cancelCurrentAction) {
                     Image(systemName: "xmark.circle.fill")
