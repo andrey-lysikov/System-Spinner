@@ -106,6 +106,7 @@ struct SpotlightEventSnapshot: Sendable {
     let title: String
     let location: String
     let notes: String
+    let participants: String
     let calendarTitle: String
     let start: Date
     let end: Date
@@ -113,12 +114,13 @@ struct SpotlightEventSnapshot: Sendable {
 
     init(
         identifier: String, title: String, location: String = "", notes: String = "",
-        calendarTitle: String = "", start: Date, end: Date, isAllDay: Bool = false
+        participants: String = "", calendarTitle: String = "", start: Date, end: Date, isAllDay: Bool = false
     ) {
         self.identifier = identifier
         self.title = title
         self.location = location
         self.notes = notes
+        self.participants = participants
         self.calendarTitle = calendarTitle
         self.start = start
         self.end = end
@@ -130,6 +132,15 @@ struct SpotlightEventSnapshot: Sendable {
         title = event.title ?? ""
         location = event.location ?? ""
         notes = event.notes ?? ""
+        var people = (event.attendees ?? []).compactMap { participant in
+            SpotlightFormatting.nonEmpty(participant.name ?? "")
+        }
+        if let organizer = event.organizer,
+           let name = SpotlightFormatting.nonEmpty(organizer.name ?? "")
+        {
+            people.append(name)
+        }
+        participants = people.joined(separator: ", ")
         calendarTitle = event.calendar.map(\.title) ?? ""
         start = event.startDate
         end = event.endDate ?? event.startDate
@@ -179,7 +190,7 @@ final class SpotlightCalendarSource: SpotlightSearchSource {
         try await search(query: query, limit: limit, date: nil)
     }
 
-    func search(query: String, limit: Int, date: Date?) async throws -> [SpotlightResult] {
+    func search(query: String, limit: Int, date: Date?, endDate: Date? = nil) async throws -> [SpotlightResult] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || date != nil, limit > 0 else { return [] }
         guard await SpotlightEventKit.ensureAccess(.event) else {
@@ -193,7 +204,8 @@ final class SpotlightCalendarSource: SpotlightSearchSource {
         let end: Date
         if let date {
             start = calendar.startOfDay(for: date)
-            end = calendar.date(byAdding: .day, value: 1, to: start)!
+            let lastDay = calendar.startOfDay(for: endDate ?? date)
+            end = calendar.date(byAdding: .day, value: 1, to: lastDay)!
         } else {
             start = calendar.date(byAdding: .year, value: -1, to: now) ?? now.addingTimeInterval(-31_536_000)
             end = calendar.date(byAdding: .year, value: 2, to: now) ?? now.addingTimeInterval(63_072_000)
@@ -203,20 +215,22 @@ final class SpotlightCalendarSource: SpotlightSearchSource {
 
         let reference = date ?? now
         let snapshots = events.compactMap { event -> SpotlightEventSnapshot? in
-            if let date, !Self.overlapsDay(
-                start: event.startDate, end: event.endDate ?? event.startDate, day: date, calendar: calendar
-            ) { return nil }
-            let score = SpotlightRelevance.score(
-                title: event.title ?? "", subtitle: event.location ?? "", detail: event.notes ?? "", query: trimmed
-            )
-            return trimmed.isEmpty || score > 0 ? SpotlightEventSnapshot(event: event) : nil
+            if let date {
+                let eventStart = event.startDate ?? start
+                let eventEnd = event.endDate ?? eventStart
+                if endDate != nil {
+                    guard eventStart < end, eventEnd > start else { return nil }
+                } else if !Self.overlapsDay(
+                    start: eventStart, end: eventEnd, day: date, calendar: calendar
+                ) { return nil }
+            }
+            let snapshot = SpotlightEventSnapshot(event: event)
+            return trimmed.isEmpty || Self.score(snapshot: snapshot, query: trimmed) > 0 ? snapshot : nil
         }
         let matched = Self.deduplicate(snapshots, now: reference).map { snapshot in
             (
                 snapshot: snapshot,
-                score: SpotlightRelevance.score(
-                    title: snapshot.title, subtitle: snapshot.location, detail: snapshot.notes, query: trimmed
-                ),
+                score: Self.score(snapshot: snapshot, query: trimmed),
                 proximity: abs(snapshot.start.timeIntervalSince(reference))
             )
         }
@@ -229,6 +243,13 @@ final class SpotlightCalendarSource: SpotlightSearchSource {
         }
 
         return Array(ordered.prefix(limit).map { Self.makeResult(from: $0.snapshot) })
+    }
+
+    static func score(snapshot: SpotlightEventSnapshot, query: String) -> Int {
+        SpotlightRelevance.score(
+            title: snapshot.title, subtitle: snapshot.location,
+            detail: [snapshot.notes, snapshot.participants].joined(separator: " "), query: query
+        )
     }
 
     static func overlapsDay(start: Date, end: Date, day: Date, calendar: Calendar = .current) -> Bool {
@@ -289,6 +310,7 @@ final class SpotlightCalendarSource: SpotlightSearchSource {
         let details = [
             SpotlightFormatting.nonEmpty(snapshot.location),
             SpotlightFormatting.nonEmpty(snapshot.calendarTitle),
+            SpotlightFormatting.nonEmpty(snapshot.participants),
             SpotlightFormatting.nonEmpty(snapshot.notes).map { SpotlightFormatting.clipped($0, to: 120) },
         ].compactMap { $0 }
         return SpotlightResult(
@@ -381,7 +403,7 @@ final class SpotlightRemindersSource: SpotlightSearchSource {
         try await search(query: query, limit: limit, date: nil)
     }
 
-    func search(query: String, limit: Int, date: Date?) async throws -> [SpotlightResult] {
+    func search(query: String, limit: Int, date: Date?, endDate: Date? = nil) async throws -> [SpotlightResult] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || date != nil, limit > 0 else { return [] }
         guard await SpotlightEventKit.ensureAccess(.reminder) else {
@@ -392,12 +414,13 @@ final class SpotlightRemindersSource: SpotlightSearchSource {
         let store = SpotlightEventKit.store
         let calendar = Calendar.current
         let dayStart = date.map { calendar.startOfDay(for: $0) }
-        let dayEnd = dayStart.flatMap { calendar.date(byAdding: .day, value: 1, to: $0) }
+        let lastDay = (endDate ?? date).map { calendar.startOfDay(for: $0) }
+        let dayEnd = lastDay.flatMap { calendar.date(byAdding: .day, value: 1, to: $0) }
         let predicate = store.predicateForIncompleteReminders(
             withDueDateStarting: dayStart, ending: dayEnd, calendars: nil
         )
         let snapshots = await Self.fetchSnapshots(SpotlightReminderFetch(store: store, predicate: predicate))
-        let found = Self.filterSnapshots(snapshots, query: trimmed, date: date, calendar: calendar)
+        let found = Self.filterSnapshots(snapshots, query: trimmed, date: date, endDate: endDate, calendar: calendar)
         try Task.checkCancellation()
 
         let ranked: [(snapshot: SpotlightReminderSnapshot, score: Int)] = found.map { snapshot in
@@ -417,15 +440,24 @@ final class SpotlightRemindersSource: SpotlightSearchSource {
     }
 
     static func filterSnapshots(
-        _ snapshots: [SpotlightReminderSnapshot], query: String, date: Date?, calendar: Calendar = .current
+        _ snapshots: [SpotlightReminderSnapshot], query: String, date: Date?, endDate: Date? = nil,
+        calendar: Calendar = .current
     ) -> [SpotlightReminderSnapshot] {
         snapshots.filter { snapshot in
             if let date {
-                guard let due = snapshot.due, calendar.isDate(due, inSameDayAs: date) else { return false }
+                guard let due = snapshot.due else { return false }
+                if let endDate {
+                    let start = calendar.startOfDay(for: date)
+                    let lastDay = calendar.startOfDay(for: endDate)
+                    guard let end = calendar.date(byAdding: .day, value: 1, to: lastDay) else { return false }
+                    guard due >= start && due < end else { return false }
+                } else {
+                    guard calendar.isDate(due, inSameDayAs: date) else { return false }
+                }
             }
-            return query.isEmpty
-                || snapshot.title.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
-                || snapshot.notes.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+            if query.isEmpty { return true }
+            let text = SpotlightLanguageParser.foldedSearchText([snapshot.title, snapshot.notes].joined(separator: " "))
+            return SpotlightLanguageParser.queryForms(query).contains(where: { text.contains($0) })
         }
     }
 

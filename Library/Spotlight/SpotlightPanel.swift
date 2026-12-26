@@ -186,6 +186,7 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate, QLPreviewPanel
     private var maxPanelHeight: CGFloat = SpotlightPanelPlacement.defaultMaxHeight
     private var contentHeight: CGFloat = SpotlightPanelPlacement.minHeight
     private var fitScheduled = false
+    private var actionHideTask: Task<Void, Never>?
     private var isApplyingFrame = false
     private var previousApplication: NSRunningApplication?
     private var temporaryPreviewDirectory: URL?
@@ -196,7 +197,7 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate, QLPreviewPanel
         viewModel = SpotlightViewModel()
         super.init()
         viewModel.onRequestHide = { [weak self] restoreFocus in
-            self?.hide(restoreFocus: restoreFocus)
+            self?.hideAfterConfirmation(restoreFocus: restoreFocus)
         }
         viewModel.onRequestShow = { [weak self] in
             self?.show()
@@ -235,6 +236,8 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate, QLPreviewPanel
     }
 
     func stop() {
+        actionHideTask?.cancel()
+        actionHideTask = nil
         closeQuickLook()
         removeFocusObserver()
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
@@ -257,6 +260,8 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate, QLPreviewPanel
     }
 
     func show() {
+        actionHideTask?.cancel()
+        actionHideTask = nil
         start()
         guard let window else { return }
         previousApplication = NSWorkspace.shared.frontmostApplication.flatMap {
@@ -278,7 +283,22 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate, QLPreviewPanel
         hide(restoreFocus: true)
     }
 
+    private func hideAfterConfirmation(restoreFocus: Bool) {
+        guard viewModel.confirmedItem != nil else {
+            hide(restoreFocus: restoreFocus)
+            return
+        }
+        actionHideTask?.cancel()
+        actionHideTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(650))
+            guard !Task.isCancelled else { return }
+            self?.hide(restoreFocus: restoreFocus)
+        }
+    }
+
     private func hide(restoreFocus: Bool) {
+        actionHideTask?.cancel()
+        actionHideTask = nil
         guard let window else { return }
         closeQuickLook()
         removeFocusObserver()

@@ -256,28 +256,14 @@ private struct SpotlightProcessBoxResult: Sendable {
 }
 
 enum SpotlightJXA {
-    static let textPrelude = #"""
-        const LATIN = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ж: 'zh', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n',
-          о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'kh', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'shch', ъ: '', ы: 'y', ь: '',
-          э: 'e', ю: 'yu', я: 'ya' };
+    static var textPrelude: String {
+        #"""
+        const LATIN = \#(SpotlightLanguageParser.latinMapJSON);
         function plain(s) { return (s || '').toLowerCase().replace(/ё/g, 'е'); }
         function latin(s) { return (s || '').replace(/[а-я]/g, c => LATIN[c] || c); }
         function fold(s) { return latin(plain(s)); }
-        function cut(q) {
-          const words = plain(q).split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 1);
-          const long = words.filter(w => w.length > 2);
-          return (long.length ? long : words).map(w => w.length >= 7 ? w.slice(0, -2) : w.length >= 5 ? w.slice(0, -1) : w);
-        }
-        function stems(q) { return cut(q).map(latin); }
-        function searchStems(q) {
-          const original = cut(q);
-          const result = [];
-          for (const stem of original.concat(original.map(latin))) {
-            if (!result.includes(stem)) result.push(stem);
-          }
-          return result;
-        }
         """#
+    }
 
     static func run(prelude: String = "", _ body: String, timeout: TimeInterval = 30) async throws -> String {
         let script = """
@@ -302,6 +288,10 @@ enum SpotlightJXA {
 
     static func literal(_ value: String) -> String {
         (try? String(data: JSONEncoder().encode(value), encoding: .utf8)) ?? "\"\""
+    }
+
+    static func literal(_ values: [String]) -> String {
+        (try? String(data: JSONEncoder().encode(values), encoding: .utf8)) ?? "[]"
     }
 
     static func failure(_ out: String, app: String) -> String {

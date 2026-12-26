@@ -172,12 +172,16 @@ final class SpotlightFilesSource: SpotlightSearchSource {
         guard !trimmed.isEmpty, limit > 0 else { return [] }
         SpotlightFileAccess.requestStandardFolders()
         let binary = URL(fileURLWithPath: "/usr/bin/mdfind")
-        let nameOutput = try await SpotlightProcess.run(binary, Self.nameArguments(for: trimmed), timeout: 8)
-        var mapped = Self.results(from: nameOutput)
-        if mapped.count < limit {
-            let contentOutput = try await SpotlightProcess.run(binary, Self.contentArguments(for: trimmed), timeout: 8)
-            var seen = Set(mapped.map(\.id))
-            mapped.append(contentsOf: Self.results(from: contentOutput).filter { seen.insert($0.id).inserted })
+        var mapped: [SpotlightResult] = []
+        var seen = Set<String>()
+        for form in SpotlightLanguageParser.queryForms(trimmed) {
+            if mapped.count >= limit { break }
+            let nameOutput = try await SpotlightProcess.run(binary, Self.nameArguments(for: form), timeout: 8)
+            mapped.append(contentsOf: Self.results(from: nameOutput).filter { seen.insert($0.id).inserted })
+            if mapped.count < limit {
+                let contentOutput = try await SpotlightProcess.run(binary, Self.contentArguments(for: form), timeout: 8)
+                mapped.append(contentsOf: Self.results(from: contentOutput).filter { seen.insert($0.id).inserted })
+            }
         }
         return Array(SpotlightRelevance.rank(mapped, query: trimmed).prefix(limit))
     }

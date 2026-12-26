@@ -81,10 +81,16 @@ final class SpotlightContactsSource: SpotlightSearchSource {
             CNContactJobTitleKey, CNContactEmailAddressesKey, CNContactPhoneNumbersKey, CNContactPostalAddressesKey,
         ] as [CNKeyDescriptor]
 
-        var predicates: [NSPredicate] = [
-            CNContact.predicateForContacts(matchingName: trimmed),
-            CNContact.predicateForContacts(matchingEmailAddress: trimmed),
-        ]
+        let forms = SpotlightLanguageParser.queryForms(trimmed)
+        var predicates: [NSPredicate] = forms.flatMap { form in
+            [
+                CNContact.predicateForContacts(matchingName: form),
+                CNContact.predicateForContacts(matchingEmailAddress: form),
+            ]
+        }
+        if predicates.isEmpty {
+            predicates = [CNContact.predicateForContacts(matchingName: trimmed)]
+        }
         let digits = trimmed.filter(\.isNumber)
         if digits.count >= 3 {
             predicates.append(CNContact.predicateForContacts(matching: CNPhoneNumber(stringValue: trimmed)))

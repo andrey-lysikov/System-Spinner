@@ -90,6 +90,51 @@ struct SpotlightClassicInterpreterTests {
         }
     }
 
+    @Test func verbalMathFormsUseTheScientificCalculator() throws {
+        let cases: [(String, Double)] = [
+            ("Корень из 10", sqrt(10)),
+            ("из 10 корень", sqrt(10)),
+            ("из 16 квадратный корень", 4),
+            ("of 25 square root", 5),
+            ("81 Quadratwurzel", 9),
+            ("49 racine carrée", 7),
+            ("64 radice quadrata", 8),
+            ("36 جذر تربيعي", 6),
+            ("100 平方根", 10),
+            ("144 ルート", 12),
+            ("27 立方根", 3),
+            ("квадратный корень из 16 плюс 4", 8),
+            ("square root of 25 plus 1", 6),
+            ("Quadratwurzel aus 81", 9),
+            ("racine carrée de 49", 7),
+            ("radice quadrata di 64", 8),
+            ("جذر تربيعي 36", 6),
+            ("平方根 100", 10),
+            ("ルート 144", 12),
+            ("立方根 27", 3),
+            ("sine of 0", 0),
+            ("косинус 0", 1),
+            ("natural logarithm of e", 1),
+            ("логарифм 100", 2),
+            ("модуль -5", 5),
+            ("round down 3.9", 3),
+            ("2 в квадрате", 4),
+            ("3 cubed", 27),
+            ("факториал 5", 120),
+            ("factorial of 6", 720),
+            ("5 factorielle", 120),
+        ]
+        for (input, expected) in cases {
+            guard case .calculation(_, let result)? = SpotlightInterpreter.interpret(input, features: .init()),
+                let number = localizedNumber(result)
+            else {
+                Issue.record("Expected verbal calculation for \(input)")
+                continue
+            }
+            #expect(abs(number - expected) < 0.000001, "Input: \(input)")
+        }
+    }
+
     @Test func mathGrammarRejectsCodeAndIncompleteInput() {
         #expect(SpotlightInterpreter.mathExpression("2+") == nil)
         #expect(SpotlightInterpreter.mathExpression("(2+2") == nil)
@@ -97,7 +142,10 @@ struct SpotlightClassicInterpreterTests {
         #expect(SpotlightInterpreter.mathExpression("globalThis.process") == nil)
         #expect(SpotlightInterpreter.mathExpression("Math.max(1,2)") == nil)
         #expect(SpotlightInterpreter.mathExpression(String(repeating: "1+", count: 100) + "1") == nil)
+        #expect(SpotlightInterpreter.evaluate("квадратный корень из 16 плюс 4") == "8")
+        #expect(SpotlightInterpreter.evaluate("sqrt(16) + 4") == "8")
         #expect(SpotlightInterpreter.mathExpression("2^3") == "2**3")
+        #expect(SpotlightInterpreter.mathExpression("квадратный корень из 16 плюс 4") == "sqrt(16) + 4")
         #expect(SpotlightInterpreter.mathExpression("2,5 × 4 ÷ 2") == "2.5 * 4 / 2")
         #expect(SpotlightInterpreter.evaluate("0 / 0") == nil)
         #expect(SpotlightInterpreter.evaluate("1 / 0") == nil)
@@ -266,8 +314,8 @@ struct SpotlightClassicInterpreterTests {
     }
 
     @Test func filesWebsitesSettingsCopyAndSystemCommands() {
-        #expect(SpotlightInterpreter.interpret("найти Отчёт", features: .init()) == .fileSearch("Отчёт"))
-        #expect(SpotlightInterpreter.interpret("find invoice", features: .init()) == .fileSearch("invoice"))
+        #expect(SpotlightInterpreter.interpret("найти Отчёт", features: .init()) == nil)
+        #expect(SpotlightInterpreter.interpret("find invoice", features: .init()) == nil)
         #expect(SpotlightInterpreter.interpret("открыть github.com", features: .init()) == .openWebsite("github.com"))
         #expect(SpotlightInterpreter.interpret("open example.com", features: .init()) == .openWebsite("example.com"))
         #expect(SpotlightInterpreter.interpret("открыть настройки wifi", features: .init()) == .openSystemSettings("x-apple.systempreferences:com.apple.wifi-settings-extension"))
@@ -583,6 +631,23 @@ struct SpotlightNaturalParserTests {
         }
     }
 
+    @Test func multilingualCreationUsesSharedLanguageParser() {
+        let cases: [(SpotlightCommandKind, String)] = [
+            (.note, "erstelle Notiz Einkaufen"),
+            (.event, "créer événement Dentiste demain"),
+            (.reminder, "crea promemoria Latte domani"),
+            (.note, "أنشئ ملاحظة شراء الخبز"),
+            (.event, "作成 会議 明日 10:00"),
+            (.reminder, "创建 提醒 明天 牛奶"),
+        ]
+        for (kind, input) in cases {
+            #expect(SpotlightLanguageParser.remainder(for: kind, in: input) != nil, "Input: \(input)")
+        }
+        #expect(SpotlightInterpreter.parseNote("erstelle Notiz Einkaufen") != nil)
+        #expect(SpotlightInterpreter.parseEvent("créer événement Dentiste demain", now: fixedNow()) != nil)
+        #expect(SpotlightInterpreter.parseReminder("Erinnere mich morgen an Milch", now: fixedNow()) != nil)
+    }
+
     @Test func shortNumericDatesWithoutYear() throws {
         let now = fixedNow()
         guard case .event(_, let start, _, false)? = SpotlightInterpreter.parseEvent("создай событие Фитнес 24.12 в 19:00", now: now) else {
@@ -763,6 +828,15 @@ struct SpotlightShellAndPolicyTests {
         let match = index.match(sample.name)
         #expect(match != nil)
         #expect(index.match("") == nil)
+    }
+
+    @Test @MainActor func applicationNamesMatchRussianTransliteration() {
+        let rekordbox = SpotlightApplication(
+            url: URL(fileURLWithPath: "/Applications/rekordbox.app"), name: "rekordbox"
+        )
+        let index = SpotlightApplicationIndex(applications: [rekordbox])
+        #expect(index.match("рекордбокс")?.application == rekordbox)
+        #expect(index.match("рекорд")?.application == rekordbox)
     }
 }
 

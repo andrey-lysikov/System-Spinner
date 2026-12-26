@@ -52,8 +52,13 @@ struct SpotlightView: View {
         .onAppear { viewModel.requestFocus() }
     }
 
+    private var displayItems: [SpotlightPanelItem] {
+        if let confirmedItem = viewModel.confirmedItem { return [confirmedItem] }
+        return viewModel.items
+    }
+
     private var hasVisibleContentBeyondInput: Bool {
-        !viewModel.items.isEmpty || viewModel.commandRun != nil
+        !displayItems.isEmpty || viewModel.commandRun != nil
             || !viewModel.searchErrors.isEmpty || viewModel.statusMessage != nil
     }
 
@@ -125,25 +130,25 @@ struct SpotlightView: View {
         let available = max(viewModel.heightLimit - controlsHeight - 1, 64)
         return SpotlightPanelPlacement.automaticResultsHeight(
             contentHeight: resultsContentHeight,
-            itemCount: viewModel.items.count,
+            itemCount: displayItems.count,
             available: available
         )
     }
 
     @ViewBuilder
     private var resultsArea: some View {
-        if viewModel.items.isEmpty {
+        if displayItems.isEmpty {
             emptyState
         } else {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: 3) {
-                        ForEach(viewModel.items) { item in
+                        ForEach(displayItems) { item in
                             SpotlightItemRow(
                                 item: item,
                                 isSelected: viewModel.selectedID == item.id,
-                                showsSelection: viewModel.items.count > 1,
-                                isCopied: cardCopied(item)
+                                showsSelection: displayItems.count > 1,
+                                showsConfirmation: showsConfirmation(item)
                             )
                             .id(item.id)
                             .contentShape(Rectangle())
@@ -182,9 +187,9 @@ struct SpotlightView: View {
         }
     }
 
-    private func cardCopied(_ item: SpotlightPanelItem) -> Bool {
-        if case .intent(let card) = item { return viewModel.copiedCardID == card.id }
-        return false
+    private func showsConfirmation(_ item: SpotlightPanelItem) -> Bool {
+        if case .intent(let card) = item, viewModel.copiedCardID == card.id { return true }
+        return viewModel.confirmedItem?.id == item.id
     }
 
     @ViewBuilder
@@ -291,7 +296,7 @@ private struct SpotlightItemRow: View {
     let item: SpotlightPanelItem
     let isSelected: Bool
     let showsSelection: Bool
-    let isCopied: Bool
+    let showsConfirmation: Bool
 
     var body: some View {
         HStack(spacing: 12) {
@@ -485,28 +490,30 @@ private struct SpotlightItemRow: View {
         VStack(alignment: .trailing, spacing: 3) {
             if case .intent(let card) = item, card.isLoading {
                 ProgressView()
-                    .controlSize(.small)
+                    .controlSize(.regular)
                     .progressViewStyle(.circular)
-                    .frame(width: 16, height: 16)
+                    .scaleEffect(0.75)
+                    .frame(width: 28, height: 34, alignment: .center)
                     .accessibilityLabel(localizedString("Searching"))
-            }
-            if case .result(let result) = item, let date = result.date {
-                Text(verbatim: date.formatted(date: .abbreviated, time: .shortened))
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-            if isCopied {
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(Color.accentNormal)
-                    .font(.callout)
-            } else if isSelected {
-                Text(verbatim: actionHint)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                if item.preview != nil {
-                    Text("Space — \(localizedString("Quick Look"))")
+            } else {
+                if case .result(let result) = item, let date = result.date {
+                    Text(verbatim: date.formatted(date: .abbreviated, time: .shortened))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
+                }
+                if showsConfirmation {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(Color.accentNormal)
+                        .font(.callout)
+                } else if isSelected {
+                    Text(verbatim: actionHint)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    if item.preview != nil {
+                        Text("Space — \(localizedString("Quick Look"))")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
         }

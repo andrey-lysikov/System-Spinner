@@ -130,6 +130,12 @@ enum SpotlightRelevance {
                 total += 10
             }
         }
+        if total == 0 {
+            let folded = SpotlightLanguageParser.foldedSearchText([title, subtitle, detail].joined(separator: " "))
+            if SpotlightLanguageParser.queryForms(query).contains(where: { folded.contains($0) }) {
+                total = 25
+            }
+        }
         return total
     }
 
@@ -217,11 +223,30 @@ final class SpotlightSearchCoordinator {
     }
 
     func search(query: String) async -> SpotlightSearchBatch {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !Task.isCancelled else { return SpotlightSearchBatch() }
+        let original = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !original.isEmpty, !Task.isCancelled else { return SpotlightSearchBatch() }
+        let request = SpotlightLanguageParser.searchRequest(original)
+        let trimmed = request.query
+        guard !trimmed.isEmpty else { return SpotlightSearchBatch() }
 
-        let sources = activeSources()
+        let availableSources = activeSources()
+        let sources = request.sources.map { selected in
+            availableSources.filter { selected.contains($0.source) }
+        } ?? availableSources
         guard !sources.isEmpty else { return SpotlightSearchBatch() }
+        if request.sources == nil, original.split(separator: " ").count == 1 {
+            let prioritized = sources.filter { [.contacts, .calendar, .reminders].contains($0.source) }
+            if !prioritized.isEmpty {
+                let batch = await searchSources(prioritized, query: trimmed)
+                if !batch.results.isEmpty { return batch }
+            }
+        }
+        return await searchSources(sources, query: trimmed)
+    }
+
+    private func searchSources(
+        _ sources: [any SpotlightSearchSource], query trimmed: String
+    ) async -> SpotlightSearchBatch {
         let limit = Self.perSourceLimit
 
         let boxes = sources.map { SourceBox(kind: $0.source, source: $0) }

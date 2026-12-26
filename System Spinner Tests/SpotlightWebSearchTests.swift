@@ -28,7 +28,7 @@ struct SpotlightWebSearchTests {
         #expect(countMail)
         #expect(mailLimit == nil)
 
-        guard case .calendarSearch(let calendarQuery, let calendarDate, let countEvents)? = SpotlightInterpreter.personalQueryRequest(
+        guard case .calendarSearch(let calendarQuery, let calendarDate, _, let countEvents)? = SpotlightInterpreter.personalQueryRequest(
             "Какие встречи завтра", now: now
         ) else {
             Issue.record("Expected a calendar search")
@@ -38,13 +38,38 @@ struct SpotlightWebSearchTests {
         #expect(calendarDate != nil)
         #expect(!countEvents)
 
-        guard case .calendarSearch(let person, _, _)? = SpotlightInterpreter.personalQueryRequest(
+        guard case .calendarSearch(let person, _, _, _)? = SpotlightInterpreter.personalQueryRequest(
             "Когда встреча с Марией", now: now
         ) else {
             Issue.record("Expected a calendar search by person")
             return
         }
         #expect(person == "Марией")
+    }
+
+    @Test("Generic find prefixes do not steal non-file searches")
+    func filePrefixPriority() {
+        #expect(SpotlightInterpreter.fileRequest("find Alice") == nil)
+        #expect(SpotlightInterpreter.fileRequest("find files about quarterly report") == .fileSearch("quarterly report"))
+    }
+
+    @Test("Calendar participant phrases and synonyms preserve the person query")
+    func calendarParticipantPhrases() {
+        let cases = [
+            ("Встреча от ярослава", "ярослава"),
+            ("Созвон с Анной", "Анной"),
+            ("Meeting with Alice", "Alice"),
+            ("Appointment with Alice", "Alice"),
+            ("Termin mit Alice", "Alice"),
+            ("Rendez-vous avec Alice", "Alice"),
+        ]
+        for (input, expected) in cases {
+            guard case .calendarSearch(let query, _, _, _)? = SpotlightInterpreter.personalQueryRequest(input) else {
+                Issue.record("Expected calendar search for \(input)")
+                continue
+            }
+            #expect(query == expected, "Input: \(input)")
+        }
     }
 
     @Test("Recent mail queries extract the sender and the result limit")
@@ -158,6 +183,45 @@ struct SpotlightWebSearchTests {
         }
         #expect(rollingDate == calendar.date(byAdding: .day, value: -6, to: now))
         #expect(rollingEnd == now)
+    }
+
+    @Test("Calendar week searches retain the shared date range")
+    func calendarWeekRange() {
+        let now = Date()
+        guard case .calendarSearch(_, let date, let endDate, _)? = SpotlightInterpreter.personalQueryRequest(
+            "Встречи на этой неделе", now: now
+        ) else {
+            Issue.record("Expected calendar week range")
+            return
+        }
+        #expect(date == Calendar.current.dateInterval(of: .weekOfYear, for: now)?.start)
+        #expect(endDate == now)
+    }
+
+    @Test("Personal queries work locally")
+    func personalQueriesWorkLocally() {
+        let features = SpotlightInterpreter.Features()
+        guard case .mailSearch? = SpotlightInterpreter.interpret("Сколько сегодня писем в почте", features: features) else {
+            Issue.record("Expected local mail search")
+            return
+        }
+        let multilingual = [
+            "Wie viele Mails heute",
+            "Combien de courriels aujourd'hui",
+            "Quanti messaggi oggi",
+            "كم رسالة اليوم",
+            "今日のメールは何件ですか",
+            "今天多少邮件",
+        ]
+        for query in multilingual {
+            let intent = SpotlightInterpreter.personalQueryRequest(query)
+            guard case .mailSearch(_, let date, _, let countOnly, _)? = intent else {
+                Issue.record("Expected mail search for \(query), got \(String(describing: intent))")
+                continue
+            }
+            #expect(countOnly, "Input: \(query)")
+            #expect(date.map { Calendar.current.isDateInToday($0) } == true, "Input: \(query)")
+        }
     }
 
     @Test("Google redirect links and HTML entities are decoded")

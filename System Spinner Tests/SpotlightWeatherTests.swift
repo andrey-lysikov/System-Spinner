@@ -59,6 +59,17 @@ struct SpotlightWeatherTests {
         #expect(forecast.copyText.contains("Москва"))
     }
 
+    @Test("Weather uses the shared multilingual date parser")
+    func weatherSharedDates() {
+        let now = Date()
+        guard case .weather(let city, let date)? = SpotlightInterpreter.weatherRequest("weather morgen in Berlin", now: now) else {
+            Issue.record("Expected German tomorrow weather")
+            return
+        }
+        #expect(city == "Berlin")
+        #expect(Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: now), to: Calendar.current.startOfDay(for: date)).day == 1)
+    }
+
     @Test("Future forecast uses daily values and rejects invalid data")
     func parsesFutureForecast() throws {
         let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: .now)!

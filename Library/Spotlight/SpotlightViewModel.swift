@@ -65,6 +65,7 @@ final class SpotlightViewModel {
     private(set) var statusMessage: String?
     private(set) var statusIsError = false
     private(set) var copiedCardID: String?
+    private(set) var confirmedItem: SpotlightPanelItem?
     private(set) var commandRun: SpotlightCommandRun?
 
     @ObservationIgnored var onRequestHide: ((Bool) -> Void)?
@@ -73,6 +74,9 @@ final class SpotlightViewModel {
     @ObservationIgnored var onPreviewKey: (() -> Bool)?
     @ObservationIgnored var onEscape: (() -> Void)?
     @ObservationIgnored var onSelectionPreviewChanged: ((SpotlightPreview?) -> Void)?
+    @ObservationIgnored var mailOpenHandler: (String) async throws -> Bool = { id in
+        try await SpotlightMailSource.openMessage(id: id)
+    }
 
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private var rateTask: Task<Void, Never>?
@@ -80,6 +84,7 @@ final class SpotlightViewModel {
     @ObservationIgnored private var webTask: Task<Void, Never>?
     @ObservationIgnored private var personalTask: Task<Void, Never>?
     @ObservationIgnored private var feedbackTask: Task<Void, Never>?
+    @ObservationIgnored private var confirmationTask: Task<Void, Never>?
     @ObservationIgnored private var actionTask: Task<Void, Never>?
     @ObservationIgnored private var generation: UInt64 = 0
     @ObservationIgnored private var completionReplacement: String?
@@ -117,7 +122,7 @@ final class SpotlightViewModel {
 
     var selectedPreview: SpotlightPreview? { selectedItem?.preview }
     var showsActivity: Bool {
-        if actionInFlight { return true }
+        if actionInFlight { return confirmedItem == nil }
         guard isSearching else { return false }
         return !items.contains { item in
             if case .intent(let card) = item { return card.isLoading }
@@ -145,6 +150,7 @@ final class SpotlightViewModel {
         webTask?.cancel()
         personalTask?.cancel()
         feedbackTask?.cancel()
+        confirmationTask?.cancel()
         actionTask?.cancel()
         searchTask = nil
         rateTask = nil
@@ -152,6 +158,8 @@ final class SpotlightViewModel {
         webTask = nil
         personalTask = nil
         feedbackTask = nil
+        confirmationTask = nil
+        confirmedItem = nil
         actionTask = nil
         actionInFlight = false
         instantActionLocked = false
@@ -191,6 +199,9 @@ final class SpotlightViewModel {
         rateTask = nil
         generation &+= 1
         isSearching = false
+        confirmationTask?.cancel()
+        confirmationTask = nil
+        confirmedItem = nil
         panelHeight = 0
         if commandRun?.isRunning == false {
             commandRun = nil
@@ -261,6 +272,10 @@ final class SpotlightViewModel {
         statusMessage = nil
         statusIsError = false
         copiedCardID = nil
+        if !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            confirmationTask?.cancel()
+            confirmedItem = nil
+        }
         isSearching = false
         lastCompletedCreationKey = nil
 
@@ -351,12 +366,15 @@ final class SpotlightViewModel {
             result.append(best)
             seen.insert(best.url.path)
         }
-        let foldedQuery = fold(trimmed)
+        let forms = SpotlightLanguageParser.queryForms(trimmed).map { fold($0) }
         let candidates = applicationIndex.applications.filter { app in
-            !seen.contains(app.url.path) && fold(app.name).contains(foldedQuery)
+            let name = SpotlightLanguageParser.foldedSearchText(app.name)
+            return !seen.contains(app.url.path) && forms.contains(where: { name.contains($0) })
         }.sorted { lhs, rhs in
-            let l = fold(lhs.name).hasPrefix(foldedQuery)
-            let r = fold(rhs.name).hasPrefix(foldedQuery)
+            let left = SpotlightLanguageParser.foldedSearchText(lhs.name)
+            let right = SpotlightLanguageParser.foldedSearchText(rhs.name)
+            let l = forms.contains(where: { left.hasPrefix($0) })
+            let r = forms.contains(where: { right.hasPrefix($0) })
             return l != r ? l : lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
         }
         for app in candidates where result.count < limit {
@@ -382,18 +400,7 @@ final class SpotlightViewModel {
     }
 
     static func searchActivitySource(for query: String) -> SpotlightSource? {
-        let lower = query.lowercased()
-        let noteMarkers = [
-            "замет", "note", "notiz", "nota", "appunt", "ملاحظ", "メモ", "ノート",
-            "笔记", "筆記", "备忘录", "備忘錄",
-        ]
-        if noteMarkers.contains(where: { lower.contains($0) }) { return .notes }
-        let reminderMarkers = [
-            "напомин", "reminder", "erinner", "rappel", "promemoria", "تذكير",
-            "リマインダー", "リマインド", "提醒",
-        ]
-        if reminderMarkers.contains(where: { lower.contains($0) }) { return .reminders }
-        return nil
+        SpotlightLanguageParser.searchRequest(query).primarySource
     }
 
     private static func makeSearchActivityCard(
@@ -450,6 +457,7 @@ final class SpotlightViewModel {
             await self.performSearch(query: query, leadingItems: leadingItems, webFallback: webFallback)
         }
     }
+
 
 
     private func performSearch(
@@ -534,7 +542,7 @@ final class SpotlightViewModel {
             return SpotlightIntentCard(
                 id: "intent-mail-search", intent: intent, title: localizedString("Mail"),
                 amount: label, result: "", detail: "", systemImage: "envelope", isLoading: true)
-        case .calendarSearch(let query, let date, _):
+        case .calendarSearch(let query, let date, _, _):
             let label = !query.isEmpty ? query : date?.formatted(date: .abbreviated, time: .omitted) ?? localizedString("Calendar")
             return SpotlightIntentCard(
                 id: "intent-calendar-search", intent: intent, title: localizedString("Calendar"),
@@ -689,10 +697,14 @@ final class SpotlightViewModel {
                     results = batch.hits.map { SpotlightMailSource.makeResult(from: $0) }
                     countOnly = count
                     if count { totalCount = batch.total }
-                case .calendarSearch(let query, let date, let count):
+                case .calendarSearch(let query, let date, let endDate, let count):
                     let resultLimit = count ? 10_000 : 5
-                    async let eventResults = SpotlightCalendarSource().search(query: query, limit: resultLimit, date: date)
-                    async let reminderResults = SpotlightRemindersSource().search(query: query, limit: resultLimit, date: date)
+                    async let eventResults = SpotlightCalendarSource().search(
+                        query: query, limit: resultLimit, date: date, endDate: endDate
+                    )
+                    async let reminderResults = SpotlightRemindersSource().search(
+                        query: query, limit: resultLimit, date: date, endDate: endDate
+                    )
                     let (events, reminders) = try await (eventResults, reminderResults)
                     results = SpotlightCalendarSource.mergePersonalResults(
                         events: events, reminders: reminders, query: query,
@@ -839,8 +851,21 @@ final class SpotlightViewModel {
         perform(item, revealInFinder: revealInFinder)
     }
 
+    private func confirm(_ item: SpotlightPanelItem) {
+        confirmationTask?.cancel()
+        confirmedItem = item
+        let itemID = item.id
+        confirmationTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(650))
+            guard let self, !Task.isCancelled, self.confirmedItem?.id == itemID else { return }
+            self.confirmedItem = nil
+        }
+    }
+
     private func perform(_ item: SpotlightPanelItem, revealInFinder: Bool) {
         guard !actionInFlight else { return }
+        if case .intent(let card) = item, card.isLoading { return }
+        confirm(item)
         switch item {
         case .application(let app):
             launchApplication(app)
@@ -878,19 +903,24 @@ final class SpotlightViewModel {
             return
         }
         if result.kind == .message, Int(result.id) != nil {
+            actionInFlight = true
+            input = ""
+            onRequestHide?(false)
+            let openMessage = mailOpenHandler
             Task { [weak self] in
                 do {
-                    let shown = try await SpotlightMailSource.openMessage(id: result.id)
+                    let shown = try await openMessage(result.id)
                     guard let self, !Task.isCancelled else { return }
-                    if shown {
-                        self.input = ""
-                        self.onRequestHide?(false)
-                    } else {
+                    self.actionInFlight = false
+                    if !shown {
+                        self.onRequestShow?()
                         self.statusIsError = true
                         self.statusMessage = localizedString("The item could not be opened.")
                     }
                 } catch {
                     guard let self, !Task.isCancelled else { return }
+                    self.actionInFlight = false
+                    self.onRequestShow?()
                     self.statusIsError = true
                     self.statusMessage = error.localizedDescription
                 }
@@ -1145,6 +1175,7 @@ final class SpotlightViewModel {
         webTask?.cancel()
         personalTask?.cancel()
         feedbackTask?.cancel()
+        confirmationTask?.cancel()
         actionTask?.cancel()
         if commandRun?.isRunning == true { commandProcess?.terminate() }
         commandProcess = nil

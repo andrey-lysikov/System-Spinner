@@ -46,7 +46,7 @@ final class SpotlightMailSource: SpotlightSearchSource {
         return """
             const M = Application('Mail');
             const query = \(SpotlightJXA.literal(query));
-            const want = searchStems(query);
+            const want = \(SpotlightJXA.literal(SpotlightLanguageParser.queryForms(query)));
             const terms = [];
             for (const s of want) {
               terms.push({ sender: { _contains: s } }, { subject: { _contains: s } });

@@ -22,6 +22,10 @@ final class SpotlightApplicationIndex {
     private(set) var applications: [SpotlightApplication] = []
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
 
+    init(applications: [SpotlightApplication] = []) {
+        self.applications = applications
+    }
+
     func refresh() {
         refreshTask?.cancel()
         refreshTask = Task { [weak self] in
@@ -34,16 +38,22 @@ final class SpotlightApplicationIndex {
     func match(_ query: String) -> (application: SpotlightApplication, completion: String)? {
         let trimmed = query.trimmingCharacters(in: .whitespaces)
         let folded = fold(trimmed)
+        let forms = SpotlightLanguageParser.queryForms(trimmed).map { fold($0) }
         guard !folded.isEmpty else { return nil }
         let candidates = applications.compactMap { app -> (Int, SpotlightApplication)? in
             let names = [app.name] + aliases(for: app.name)
             var rank: Int?
             for name in names {
                 let candidate = fold(name)
-                if candidate == folded { rank = min(rank ?? 100, 0) }
-                else if candidate.hasPrefix(folded) { rank = min(rank ?? 100, 1) }
-                else if candidate.split(separator: " ").contains(where: { $0.hasPrefix(folded) }) { rank = min(rank ?? 100, 2) }
-                else if initials(of: candidate).hasPrefix(folded) { rank = min(rank ?? 100, 3) }
+                let linguisticCandidate = SpotlightLanguageParser.foldedSearchText(name)
+                for form in forms {
+                    if candidate == form || linguisticCandidate == form { rank = min(rank ?? 100, 0) }
+                    else if candidate.hasPrefix(form) || linguisticCandidate.hasPrefix(form) {
+                        rank = min(rank ?? 100, 1)
+                    } else if candidate.split(separator: " ").contains(where: { $0.hasPrefix(form) }) {
+                        rank = min(rank ?? 100, 2)
+                    } else if initials(of: candidate).hasPrefix(form) { rank = min(rank ?? 100, 3) }
+                }
             }
             return rank.map { ($0, app) }
         }

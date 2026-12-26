@@ -84,6 +84,15 @@ struct SpotlightSourcesTests {
         #expect(!card.split(separator: "\r\n").contains(where: { $0.hasPrefix("Labs") }))
     }
 
+    @Test("Contact query keeps the full name before linguistic fallbacks")
+    func contactQueryForms() {
+        let forms = SpotlightLanguageParser.queryForms("Ярослав")
+        #expect(forms.first == "Ярослав")
+        #expect(forms.contains("ярослав"))
+        #expect(forms.contains("яросл"))
+        #expect(forms.contains("yarosl"))
+    }
+
     @Test("Long vCard fields are bounded and folded")
     func longVCardBounded() {
         let snapshot = SpotlightContactSnapshot(
@@ -147,6 +156,19 @@ struct SpotlightSourcesTests {
         let result = SpotlightCalendarSource.deduplicate(snapshots, now: now)
         #expect(result.count == 1)
         #expect(result.first?.start == now.addingTimeInterval(86_400))
+    }
+
+    @Test("Event participant names match inflected and transliterated queries")
+    func participantRelevance() {
+        let snapshot = SpotlightEventSnapshot(
+            identifier: "ev-person", title: "Weekly sync", participants: "Ярослав, Yaroslav",
+            start: Date(timeIntervalSince1970: 1_800_000_000),
+            end: Date(timeIntervalSince1970: 1_800_003_600)
+        )
+        #expect(SpotlightCalendarSource.score(snapshot: snapshot, query: "ярослава") > 0)
+        #expect(SpotlightRelevance.score(title: "Ярослав", query: "ярослава") > 0)
+        #expect(SpotlightRelevance.score(title: "Yaroslav", query: "ярослава") > 0)
+        #expect(SpotlightCalendarSource.makeResult(from: snapshot).detail.contains("Ярослав"))
     }
 
     @Test("Multi-day events overlap the requested day and reminders combine with events")
@@ -251,6 +273,8 @@ struct SpotlightSourcesTests {
         let query = "bad\"; throw new Error('x'); //\\n"
         let script = SpotlightNotesSource.searchScript(query: query, limit: 5)
         #expect(script.contains("const query = \(SpotlightJXA.literal(query));"))
+        #expect(script.contains("const want = ["))
+        #expect(script.contains("plain(names[i]"))
         #expect(SpotlightJXA.literal(query) != query)
     }
 
@@ -267,8 +291,9 @@ struct SpotlightSourcesTests {
         #expect(mailScript.contains("const query = \(SpotlightJXA.literal("alice"));"))
         #expect(mailScript.contains("sender: { _contains"))
         #expect(mailScript.contains("subject: { _contains"))
-        #expect(mailScript.contains("searchStems(query)"))
-        #expect(SpotlightJXA.textPrelude.contains("original.concat(original.map(latin))"))
+        #expect(mailScript.contains("const want = ["))
+        #expect(mailScript.contains("alic"))
+        #expect(!SpotlightJXA.textPrelude.contains("searchStems"))
         #expect(mailScript.contains("const roots = M.mailboxes();"))
         #expect(mailScript.contains("const accounts = M.accounts();"))
         #expect(mailScript.contains("account.mailboxes()"))
@@ -374,6 +399,31 @@ struct SpotlightSourcesTests {
         #expect(grouped.filter { $0.id == "n3" }.count == 1)
     }
 
+    @Test("Unified linguistic parsing routes and cleans domain queries")
+    func unifiedDomainQueries() async {
+        let requests = [
+            ("Найди заметки про квартальный отчет", SpotlightSource.notes, "квартальный отчет"),
+            ("Покажи напоминания про молоко", SpotlightSource.reminders, "молоко"),
+            ("Контакт Ярослава", SpotlightSource.contacts, "Ярослава"),
+            ("Files about quarterly report", SpotlightSource.files, "quarterly report"),
+        ]
+        for (input, source, expectedQuery) in requests {
+            let request = SpotlightLanguageParser.searchRequest(input)
+            #expect(request.primarySource == source, "Input: \(input)")
+            #expect(request.query == expectedQuery, "Input: \(input)")
+        }
+
+        let notes = FakeSpotlightSource(.notes)
+        notes.results = [result(id: "n1", kind: .note, title: "Quarterly report")]
+        let files = FakeSpotlightSource(.files)
+        let coordinator = SpotlightSearchCoordinator(
+            sources: [notes, files], enabledSources: [.notes, .files]
+        )
+        _ = await coordinator.search(query: "Найди заметки про квартальный отчет")
+        #expect(notes.calls == ["квартальный отчет"])
+        #expect(files.calls.isEmpty)
+    }
+
     @Test("Coordinator maps preference flags to personal source categories")
     func enabledSourceMapping() {
         #expect(SpotlightSearchCoordinator.enabledSources(files: false, contacts: false, calendar: false, notes: false, mail: false).isEmpty)
@@ -382,6 +432,24 @@ struct SpotlightSourcesTests {
             SpotlightSearchCoordinator.enabledSources(files: true, contacts: true, calendar: true, notes: true, mail: true)
                 == Set(SpotlightSource.allCases)
         )
+    }
+
+    @Test("Single-word person searches return fast local results without waiting for slow sources")
+    func prioritizedPersonSearch() async {
+        let contacts = FakeSpotlightSource(.contacts)
+        contacts.results = [result(id: "c1", kind: .contact, title: "Налетов")]
+        let calendar = FakeSpotlightSource(.calendar)
+        calendar.results = [result(id: "e1", kind: .event, title: "Встреча с Налетовым")]
+        let files = FakeSpotlightSource(.files)
+        let mail = FakeSpotlightSource(.mail)
+        let coordinator = SpotlightSearchCoordinator(
+            sources: [files, mail, contacts, calendar],
+            enabledSources: [.files, .mail, .contacts, .calendar]
+        )
+        let batch = await coordinator.search(query: "Налетов")
+        #expect(batch.results.map(\.id) == ["c1", "e1"])
+        #expect(files.calls.isEmpty)
+        #expect(mail.calls.isEmpty)
     }
 
     @Test("Coordinator skips disabled categories, enforces limit 5 and isolates errors")
@@ -452,6 +520,16 @@ struct SpotlightSourcesTests {
         #expect(batch.results.isEmpty)
         #expect(batch.errors.isEmpty)
         #expect(elapsed < .seconds(2))
+    }
+
+    @Test("Reminder filtering uses the same linguistic forms before ranking")
+    func reminderLinguisticFiltering() {
+        let snapshots = [
+            SpotlightReminderSnapshot(identifier: "r1", title: "Позвонить Ярославу"),
+            SpotlightReminderSnapshot(identifier: "r2", title: "Купить молоко"),
+        ]
+        #expect(SpotlightRemindersSource.filterSnapshots(snapshots, query: "ярослава", date: nil).map(\.identifier) == ["r1"])
+        #expect(SpotlightRemindersSource.filterSnapshots(snapshots, query: "молока", date: nil).map(\.identifier) == ["r2"])
     }
 
     @Test("Personal action validation fails locally before requesting access")

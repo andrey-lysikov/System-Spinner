@@ -62,6 +62,11 @@ struct SpotlightInterpreter {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
         if features.calculator,
+           let percent = percentExpression(text), let value = evaluate(percent.expression)
+        {
+            return .calculation(expression: percent.display, value: value)
+        }
+        if features.calculator,
            let expression = SpotlightLanguageParser.arithmeticExpression(text),
            let value = evaluate(expression)
         {
@@ -81,9 +86,6 @@ struct SpotlightInterpreter {
         if features.files, let request = fileRequest(text) { return request }
         if features.actions, let request = actionRequest(text) { return request }
         if features.calculator {
-            if let percent = percentExpression(text), let value = evaluate(percent.expression) {
-                return .calculation(expression: percent.display, value: value)
-            }
             if let expression = mathExpression(text), let value = evaluate(expression) {
                 return .calculation(expression: expression, value: value)
             }
@@ -371,20 +373,10 @@ struct SpotlightInterpreter {
         let trigger = makeRegex(#"(?i)^(?:какая\s+|какой\s+)?(?:погода\b|weather\b|(?:будет\s+ли\s+)?(?:дождь|снег|rain|snow)\b)"#)
         guard let match = trimmed.firstMatch(of: trigger), match.range.lowerBound == trimmed.startIndex else { return nil }
         var remainder = String(trimmed[match.range.upperBound...])
-        var dayOffset = 0
-        let days: [(String, Int)] = [
-            (#"(?i)\b(?:на\s+)?послезавтра\b|\bday\s+after\s+tomorrow\b"#, 2),
-            (#"(?i)\b(?:на\s+)?завтра\b|\btomorrow\b"#, 1),
-            (#"(?i)\b(?:на\s+)?сегодня\b|\btoday\b"#, 0),
-            (#"(?i)\bсейчас\b|\bnow\b"#, 0),
-        ]
-        for (pattern, offset) in days {
-            let updated = remainder.replacingOccurrences(of: pattern, with: " ", options: .regularExpression)
-            if updated != remainder {
-                remainder = updated
-                dayOffset = offset
-                break
-            }
+        var date = now
+        if let phraseRange = SpotlightLanguageParser.dateRange(in: remainder, now: now) {
+            remainder = remainder.replacingOccurrences(of: phraseRange.phrase, with: " ", options: .caseInsensitive)
+            date = phraseRange.start
         }
         remainder = remainder.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "?!")))
         let connector = makeRegex(#"(?i)^(?:в|in|на)\s+"#)
@@ -392,163 +384,11 @@ struct SpotlightInterpreter {
             remainder = String(remainder[match.range.upperBound...])
         }
         let location = remainder.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let date = Calendar.current.date(byAdding: .day, value: dayOffset, to: now) else { return nil }
         return .weather(location: location.isEmpty ? nil : location, date: date)
     }
 
     static func personalQueryRequest(_ text: String, now: Date = Date()) -> SpotlightIntent? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lower = trimmed.lowercased()
-        let actionPrefixes = [
-            "напомни", "напомнить", "создай", "создать", "добавь", "добавить", "сделай", "сделать", "запланируй",
-            "remind ", "create ", "add ", "schedule ",
-        ]
-        guard !actionPrefixes.contains(where: { lower.hasPrefix($0) }) else { return nil }
-        let mailMarkers = [
-            "письм", "писем", "сообщени", "почт", "e-mail", "email", "mail", "message",
-            "nachricht", "e-mail", "post", "courriels", "courriel", "courrier", "lettre", "posta", "messagg", "letter",
-            "بريد", "رسالة", "رسائل", "メール", "メッセージ", "手紙", "邮件", "郵件", "电邮", "電郵", "信箱", "消息",
-        ]
-        let calendarMarkers = [
-            "встреч", "мероприяти", "событ", "календар", "meeting", "event", "calendar",
-            "termin", "kalender", "besprechung", "ereignis", "rendez-vous", "événement", "evenement", "calendrier", "réunion", "reunion",
-            "appuntament", "event", "calendario", "riunione", "موعد", "اجتماع", "حدث", "تقويم",
-            "予定", "会議", "イベント", "カレンダー", "会议", "會議", "约会", "約會", "日程", "事件", "日历", "日曆",
-        ]
-        let isMail = mailMarkers.contains(where: { lower.contains($0) })
-        let isCalendar = calendarMarkers.contains(where: { lower.contains($0) })
-        guard isMail || isCalendar else { return nil }
-        let questionPrefixes = [
-            "сколько ", "какие ", "какая ", "какой ", "когда ", "где ", "есть ", "покажи ", "найди ", "найти ",
-            "what ", "when ", "where ", "how many ", "how much ", "show ", "find ", "list ", "are there ",
-            "wie viele ", "wie viel ", "wer ", "was ", "wann ", "wo ", "warum ", "welche ", "welcher ", "welches ",
-            "combien ", "qui ", "quoi ", "quand ", "où ", "pourquoi ", "comment ", "quelle ", "quelles ", "quel ", "quels ",
-            "quanti ", "quante ", "quanto ", "quanta ", "chi ", "cosa ", "quando ", "dove ", "perché ", "come ", "quali ", "quale ",
-            "كم ", "من ", "ماذا ", "متى ", "أين ", "لماذا ", "كيف ", "أي ",
-            "誰", "何件", "何人", "何個", "何", "いつ", "どこ", "なぜ", "どう", "どの", "どれくらい", "どのくらい",
-            "多少", "什么时候", "何时", "谁", "誰", "什么", "什麼", "哪里", "哪裡", "为什么", "為什麼", "如何", "怎么", "怎麼", "哪个", "哪個",
-        ]
-        let countMarkers = [
-            "сколько ", "how many ", "how much ", "wie viele ", "wie viel ", "combien ",
-            "quanti ", "quante ", "quanto ", "quanta ", "كم ", "何件", "何人", "何個", "どれくらい", "どのくらい", "多少", "几个", "幾個",
-        ]
-        let countOnly = countMarkers.contains(where: { lower.contains($0) })
-        let singularRecentMarkers = [
-            "последнее", "последний", "последняя", "недавнее", "недавний", "недавняя",
-            "latest", "last", "newest", "letzte", "letzten", "neueste", "neuesten",
-            "dernier", "dernière", "ultimo", "ultima", "آخر", "أحدث", "اخر",
-            "最新の", "最新", "最後の", "最後", "最后",
-        ]
-        let recentMarkers = singularRecentMarkers + [
-            "последние", "последних", "недавние", "недавних", "recent", "kürzlich",
-            "derniers", "dernières", "récents", "récentes", "ultimi", "ultime", "recenti",
-            "最近の", "最近",
-        ]
-        let hasRecentMarker = recentMarkers.contains(where: { lower.contains($0) })
-        let recentMatch = hasRecentMarker ? lower.firstMatch(of: makeRegex(#"[0-9]+"#)) : nil
-        let recentNumber = recentMatch.map { String(lower[$0.range]) }
-        let defaultRecentLimit = singularRecentMarkers.contains(where: { lower.contains($0) }) ? 1 : 5
-        let recentLimit = hasRecentMarker ? (recentNumber.flatMap(Int.init).flatMap { value in
-            value > 0 ? min(value, SpotlightMailSource.detailFetchLimit) : nil
-        } ?? defaultRecentLimit) : nil
-        let dayAfterMarkers = ["послезавтра", "day after tomorrow", "übermorgen", "après-demain", "dopodomani", "بعد غد", "明後日", "后天", "後天"]
-        let tomorrowMarkers = ["завтра", "tomorrow", "morgen", "demain", "domani", "غدا", "غداً", "明日", "明天"]
-        let todayMarkers = ["сегодня", "today", "heute", "aujourd'hui", "aujourd’hui", "oggi", "اليوم", "今日", "今天"]
-        let yesterdayMarkers = ["вчера", "yesterday", "gestern", "hier", "ieri", "أمس", "امس", "昨日", "昨天", "昨日"]
-        let currentWeekMarkers = [
-            "на этой неделе", "за эту неделю", "на текущей неделе", "за текущую неделю",
-            "this week", "diese woche", "in dieser woche", "cette semaine", "questa settimana",
-            "هذا الأسبوع", "هذا الاسبوع", "今週", "本周", "本週", "这周", "這週",
-        ]
-        let previousWeekMarkers = [
-            "на прошлой неделе", "за прошлую неделю", "last week", "letzte woche", "letzten woche",
-            "semaine dernière", "la semaine dernière", "settimana scorsa", "la settimana scorsa",
-            "الأسبوع الماضي", "الاسبوع الماضي", "先週", "上周", "上週",
-        ]
-        let rollingWeekMarkers = [
-            "за последнюю неделю", "за последние 7 дней", "за последние семь дней", "за неделю",
-            "past week", "last 7 days", "in the last 7 days", "past 7 days", "letzten 7 tage", "letzte 7 tage",
-            "7 derniers jours", "derniers 7 jours", "ultimi 7 giorni", "آخر 7 أيام", "اخر 7 ايام",
-            "過去7日間", "過去７日間", "最近7天", "最近七天", "过去7天", "過去7天",
-        ]
-        let calendar = Calendar.current
-        let currentWeekStart = calendar.dateInterval(of: .weekOfYear, for: now)?.start
-        let date: Date?
-        let endDate: Date?
-        if currentWeekMarkers.contains(where: { lower.contains($0) }) {
-            date = currentWeekStart
-            endDate = currentWeekStart == nil ? nil : now
-        } else if previousWeekMarkers.contains(where: { lower.contains($0) }),
-            let currentStart = currentWeekStart,
-            let previousStart = calendar.date(byAdding: .weekOfYear, value: -1, to: currentStart),
-            let previousEnd = calendar.date(byAdding: .day, value: -1, to: currentStart)
-        {
-            date = previousStart
-            endDate = previousEnd
-        } else if rollingWeekMarkers.contains(where: { lower.contains($0) }) {
-            date = calendar.date(byAdding: .day, value: -6, to: now)
-            endDate = date == nil ? nil : now
-        } else if dayAfterMarkers.contains(where: { lower.contains($0) }) {
-            date = calendar.date(byAdding: .day, value: 2, to: now)
-            endDate = nil
-        } else if tomorrowMarkers.contains(where: { lower.contains($0) }) {
-            date = calendar.date(byAdding: .day, value: 1, to: now)
-            endDate = nil
-        } else if yesterdayMarkers.contains(where: { lower.contains($0) }) {
-            date = calendar.date(byAdding: .day, value: -1, to: now)
-            endDate = nil
-        } else if todayMarkers.contains(where: { lower.contains($0) }) {
-            date = now
-            endDate = nil
-        } else {
-            date = nil
-            endDate = nil
-        }
-        let domainMarkers = isMail ? mailMarkers : calendarMarkers
-        var query = trimmed
-        for prefix in questionPrefixes.sorted(by: { $0.count > $1.count }) where query.lowercased().hasPrefix(prefix) {
-            query = String(query.dropFirst(prefix.count))
-            break
-        }
-        let dateMarkers = dayAfterMarkers + tomorrowMarkers + todayMarkers + yesterdayMarkers
-            + currentWeekMarkers + previousWeekMarkers + rollingWeekMarkers
-        for marker in dateMarkers.sorted(by: { $0.count > $1.count }) {
-            query = query.replacingOccurrences(of: marker, with: " ", options: .caseInsensitive)
-        }
-        for marker in domainMarkers.sorted(by: { $0.count > $1.count }) {
-            query = query.replacingOccurrences(of: marker, with: " ", options: .caseInsensitive)
-        }
-        if hasRecentMarker {
-            for marker in recentMarkers.sorted(by: { $0.count > $1.count }) {
-                query = query.replacingOccurrences(of: marker, with: " ", options: .caseInsensitive)
-            }
-            if let recentNumber, let range = query.range(of: recentNumber) {
-                query.removeSubrange(range)
-            }
-        }
-        query = SpotlightFormatting.collapseWhitespace(query)
-        let connectors: Set<String> = [
-            "у", "меня", "мне", "мои", "моих", "в", "во", "на", "по", "с", "со", "от", "до", "для", "о", "об",
-            "а", "и", "ы", "е", "я",
-            "my", "me", "in", "on", "at", "from", "for", "about", "to", "of",
-            "an", "am", "um", "von", "für", "über", "zu", "bei", "mein", "meine", "meinen", "mir",
-            "dans", "le", "la", "les", "de", "du", "des", "à", "au", "aux", "pour", "avec", "par", "mon", "ma", "mes", "moi",
-            "il", "lo", "i", "gli", "di", "del", "della", "dei", "al", "alla", "con", "da", "mio", "mia", "mi",
-            "في", "من", "عن", "إلى", "الى", "مع", "لي",
-        ]
-        var words = query.split(separator: " ").map(String.init)
-        while let first = words.first, connectors.contains(first.lowercased()) { words.removeFirst() }
-        while let last = words.last, connectors.contains(last.lowercased()) { words.removeLast() }
-        query = words.joined(separator: " ").trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "?")))
-        let filterMarkers = ["от ", "from ", "von ", "de ", "da ", "来自", "來自", "から"]
-        if countOnly, !filterMarkers.contains(where: { lower.contains($0) }) { query = "" }
-        if isMail {
-            return .mailSearch(
-                query: query, date: date, endDate: endDate,
-                countOnly: countOnly, limit: countOnly ? nil : recentLimit
-            )
-        }
-        return .calendarSearch(query: query, date: date, countOnly: countOnly)
+        SpotlightLanguageParser.personalQueryRequest(text, now: now)
     }
 
     static func webSearchRequest(_ text: String) -> SpotlightIntent? {
@@ -705,11 +545,9 @@ struct SpotlightInterpreter {
                 return nil
             }
         }
-        for prefix in ["найти ", "найди ", "find ", "search ", "поиск "] {
-            if lower.hasPrefix(prefix) {
-                let query = String(text.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
-                return query.count >= 2 ? .fileSearch(query) : nil
-            }
+        let search = SpotlightLanguageParser.searchRequest(text)
+        if search.primarySource == .files, search.query.count >= 2 {
+            return .fileSearch(search.query)
         }
         for prefix in ["открыть ", "открой ", "open ", "перейти на ", "go to "] {
             if lower.hasPrefix(prefix) {
@@ -820,8 +658,88 @@ struct SpotlightInterpreter {
         return expression
     }
 
+    private static func normalizeMathNumberWords(_ text: String) -> String {
+        var result = ""
+        var segment = ""
+        for character in text {
+            if "+-*/^%()".contains(character) {
+                result += numberWordsToDigits(segment)
+                result.append(character)
+                segment = ""
+            } else {
+                segment.append(character)
+            }
+        }
+        return result + numberWordsToDigits(segment)
+    }
+
+    private static func verbalMathExpression(_ text: String) -> String {
+        let argument = #"(\((?:[^(),]*)\)|[+-]?(?:[0-9]+(?:[.,][0-9]+)?|pi|π|e))"#
+        let connectors = #"(?:из|of|aus|von|de|di|من|の|的)"#
+        let unary: [(String, String)] = [
+            ("cbrt", "кубический\\s+корень|cube\\s+root|kubikwurzel|racine\\s+cubique|radice\\s+cubica|جذر\\s+تكعيبي|立方根"),
+            ("sqrt", "квадратный\\s+корень|корень|square\\s+root|quadratwurzel|racine\\s+carrée|radice\\s+quadrata|جذر\\s+تربيعي|平方根|ルート"),
+            ("asin", "арксинус|arcsine|arcsin|asin"),
+            ("acos", "арккосинус|arccosine|arccos|acos"),
+            ("atan", "арктангенс|arctangent|arctan|atan"),
+            ("sin", "синус|sine|sinus|sinus|seno|جيب|正弦|サイン"),
+            ("cos", "косинус|cosine|kosinus|cosinus|coseno|جيب\\s+التمام|余弦|コサイン"),
+            ("tan", "тангенс|tangent|tangens|tangente|tangente|ظل|正切|タンジェント"),
+            ("ln", "натуральный\\s+логарифм|natural\\s+logarithm|natürlicher\\s+logarithmus|logarithme\\s+naturel|logaritmo\\s+naturale|自然対数"),
+            ("log2", "двоичный\\s+логарифм|binary\\s+logarithm|binärer\\s+logarithmus|logarithme\\s+binaire|logaritmo\\s+binario|二進対数|二进制对数"),
+            ("log", "логарифм|logarithm|logarithmus|logarithme|logaritmo|対数|对数|對數"),
+            ("abs", "модуль|absolute\\s+value|absolutwert|valeur\\s+absolue|valore\\s+assoluto|القيمة\\s+المطلقة|絶対値|绝对值|絕對值"),
+            ("floor", "округление\\s+вниз|round\\s+down|abrunden|arrondi\\s+inférieur|arrotondamento\\s+per\\s+difetto|التقريب\\s+لأسفل|切り捨て|向下取整"),
+            ("ceil", "округление\\s+вверх|round\\s+up|aufrunden|arrondi\\s+supérieur|arrotondamento\\s+per\\s+eccesso|التقريب\\s+لأعلى|切り上げ|向上取整"),
+            ("round", "округление|round|runden|arrondi|arrotondamento|تقريب|四捨五入|四舍五入"),
+            ("exp", "экспонента|exp|exponential|exponentialfunktion|exponentielle|esponenziale"),
+        ]
+        var expression = text
+        let operatorWords = [
+            ("плюс|plus|più|زائد|プラス|加|加上", "+"),
+            ("минус|minus|meno|ناقص|マイナス|减|減", "-"),
+            ("умножить\\s+на|multiply\\s+by|multiplied\\s+by|mal|fois|per|ضرب|掛ける|乘以|乘", "*"),
+            ("разделить\\s+на|divide\\s+by|divided\\s+by|geteilt\\s+durch|divisé\\s+par|diviso\\s+per|تقسيم|割る|除以", "/"),
+        ]
+        for (phrases, operation) in operatorWords {
+            expression = expression.replacingOccurrences(
+                of: "(?iu)(?<![\\p{L}])(?:\(phrases))(?![\\p{L}])",
+                with: operation, options: .regularExpression
+            )
+        }
+        expression = normalizeMathNumberWords(expression)
+        for (name, phrases) in unary {
+            let pattern = "(?iu)(?<![\\p{L}])(?:\(phrases))(?![\\p{L}])(?:\\s*\(connectors))?\\s*\(argument)"
+            expression = expression.replacingOccurrences(
+                of: pattern, with: "\(name)($1)", options: .regularExpression
+            )
+            let postfixPattern = "(?iu)(?<![\\p{L}])(?:\(connectors)\\s*)?\(argument)\\s*(?:\(connectors)\\s*)?(?:\(phrases))(?![\\p{L}])"
+            expression = expression.replacingOccurrences(
+                of: postfixPattern, with: "\(name)($1)", options: .regularExpression
+            )
+        }
+        let postfixPowers = [
+            ("2", "в\\s+квадрате|squared|zum\\s+quadrat|au\\s+carré|al\\s+quadrato|تربيع|二乗|平方"),
+            ("3", "в\\s+кубе|cubed|hoch\\s+drei|au\\s+cube|al\\s+cubo|تكعيب|三乗|立方"),
+        ]
+        for (power, phrases) in postfixPowers {
+            expression = expression.replacingOccurrences(
+                of: "(?iu)\(argument)\\s*(?:\(phrases))", with: "($1)**\(power)", options: .regularExpression
+            )
+        }
+        let factorials = "факториал|factorial|fakultät|factorielle|fattoriale|مضروب|階乗|阶乘|階乘"
+        expression = expression.replacingOccurrences(
+            of: "(?iu)(?:\(factorials))(?:\\s+(?:из|of|de|di|من|の|的))?\\s*\(argument)",
+            with: "$1!", options: .regularExpression
+        )
+        expression = expression.replacingOccurrences(
+            of: "(?iu)\(argument)\\s*(?:\(factorials))", with: "$1!", options: .regularExpression
+        )
+        return expression
+    }
+
     private static func normalizedMathExpression(_ text: String) -> String {
-        let characters = Array(text)
+        let characters = Array(verbalMathExpression(text))
         let functions: Set<String> = [
             "sqrt", "cbrt", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh",
             "ln", "log", "log2", "exp", "abs", "floor", "ceil", "round", "min", "max", "pow", "atan2", "hypot",
@@ -1359,6 +1277,12 @@ extension SpotlightInterpreter {
         var t = TimingExtraction()
         let calendar = Calendar.current
         let startOfToday = calendar.startOfDay(for: now)
+        if let phraseRange = SpotlightLanguageParser.dateRange(in: working, now: now) {
+            working = working.replacingOccurrences(of: phraseRange.phrase, with: " ", options: .caseInsensitive)
+            t.anchorDate = calendar.startOfDay(for: phraseRange.start)
+            t.hasExplicitDate = true
+            t.foundAnything = true
+        }
 
         if removeMatch(makeRegex(#"(?i)\b(?:на\s+)?весь\s+день\b|\ball[- ]day\b"#), from: &working) != nil {
             t.isAllDay = true
@@ -1408,21 +1332,6 @@ extension SpotlightInterpreter {
             t.relativeDate = now.addingTimeInterval(value * multiplier)
             t.relativeIsClockOffset = isClock
             t.foundAnything = true
-        }
-
-        let dayKeywords: [(String, Int)] = [
-            (#"(?i)(?:\bв\s+|\bна\s+|\bon\s+)?послезавтра\b|\bday after tomorrow\b"#, 2),
-            (#"(?i)(?:\bв\s+|\bна\s+|\bon\s+)?\bзавтра\b|\btomorrow\b"#, 1),
-            (#"(?i)(?:\bв\s+|\bна\s+|\bon\s+)?\bсегодня\b|\btoday\b"#, 0),
-            (#"(?i)(?:\bв\s+|\bна\s+)?\bвчера\b|\byesterday\b"#, -1),
-        ]
-        for (pattern, offset) in dayKeywords {
-            if removeMatch(makeRegex(pattern), from: &working) != nil {
-                t.anchorDate = calendar.date(byAdding: .day, value: offset, to: startOfToday)
-                t.hasExplicitDate = true
-                t.foundAnything = true
-                break
-            }
         }
 
         if t.anchorDate == nil {

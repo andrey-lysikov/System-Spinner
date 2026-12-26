@@ -216,6 +216,55 @@ struct SpotlightCommandVisibilityTests {
         viewModel.cancelCurrentAction()
         #expect(!viewModel.isInputLocked)
     }
+
+    @Test("Mail Enter hides the panel before a slow open finishes")
+    @MainActor
+    func mailEnterHidesImmediately() async throws {
+        let preferences = Preferences.shared
+        let previousApplications = preferences.spotlightApplicationsEnabled
+        let previousCommands = preferences.spotlightCommandsEnabled
+        preferences.spotlightApplicationsEnabled = false
+        preferences.spotlightCommandsEnabled = false
+        let coordinator = SpotlightSearchCoordinator(
+            sources: [OpenMailResultSource()], enabledSources: [.mail]
+        )
+        let viewModel = SpotlightViewModel(coordinator: coordinator)
+        defer {
+            viewModel.cancelCurrentAction()
+            viewModel.stop()
+            preferences.spotlightApplicationsEnabled = previousApplications
+            preferences.spotlightCommandsEnabled = previousCommands
+        }
+
+        viewModel.input = "редькин"
+        for _ in 0..<100 {
+            if case .result? = viewModel.selectedItem { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard case .result? = viewModel.selectedItem else {
+            Issue.record("Expected a selected mail result")
+            return
+        }
+
+        var openedID: String?
+        viewModel.mailOpenHandler = { id in
+            openedID = id
+            try await Task.sleep(for: .milliseconds(200))
+            return true
+        }
+        var hideCount = 0
+        viewModel.onRequestHide = { _ in hideCount += 1 }
+        viewModel.performSelected()
+
+        #expect(hideCount == 1)
+        #expect(viewModel.input.isEmpty)
+        #expect(viewModel.confirmedItem?.id == "result:message:123")
+        for _ in 0..<100 {
+            if openedID != nil { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(openedID == "123")
+    }
 }
 
 
@@ -271,6 +320,19 @@ struct SpotlightSearchActivityTests {
 }
 
 
+@MainActor
+private final class OpenMailResultSource: SpotlightSearchSource {
+    let source: SpotlightSource = .mail
+    private let item = SpotlightResult(
+        id: "123", kind: .message, title: "Mail subject",
+        preview: .html("<p>Mail preview</p>")
+    )
+
+    func search(query: String, limit: Int) async throws -> [SpotlightResult] {
+        [item]
+    }
+}
+
 @Suite("Spotlight web fallback")
 struct SpotlightWebFallbackTests {
     @Test("Any general empty query can fall back to the browser")
@@ -291,5 +353,13 @@ struct SpotlightWebFallbackTests {
         #expect(SpotlightViewModel.webSearchFallback(
             query: "", localIntent: nil, enabled: true
         ) == nil)
+        #expect(SpotlightViewModel.needsCoordinatorSearch(localIntent: nil))
+        #expect(SpotlightViewModel.needsCoordinatorSearch(localIntent: .application("козлова")))
+        #expect(!SpotlightViewModel.needsCoordinatorSearch(
+            localIntent: .mailSearch(query: "козлова", date: nil, endDate: nil, countOnly: false, limit: 5)
+        ))
+        #expect(!SpotlightViewModel.needsCoordinatorSearch(
+            localIntent: .calendarSearch(query: "козлова", date: nil, endDate: nil, countOnly: false)
+        ))
     }
 }

@@ -24,7 +24,7 @@ final class SpotlightNotesSource: SpotlightSearchSource {
         return """
             const N = Application('Notes');
             const query = \(SpotlightJXA.literal(query));
-            const want = stems(query);
+            const want = \(SpotlightJXA.literal(SpotlightLanguageParser.queryForms(query)));
             if (!want.length) return '[]';
             const collection = N.notes;
             const names = collection.name();
@@ -32,7 +32,8 @@ final class SpotlightNotesSource: SpotlightSearchSource {
             const ids = collection.id();
             const hits = [];
             for (let i = 0; i < names.length && i < texts.length && i < ids.length; i++) {
-              const name = fold(names[i] || ''), text = fold(texts[i] || '');
+              const name = plain(names[i] || '') + ' ' + fold(names[i] || '');
+              const text = plain(texts[i] || '') + ' ' + fold(texts[i] || '');
               const inName = want.filter(s => name.includes(s)).length;
               const score = want.filter(s => name.includes(s) || text.includes(s)).length;
               if (!score) continue;
