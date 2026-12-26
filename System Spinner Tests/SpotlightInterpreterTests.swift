@@ -702,6 +702,26 @@ struct SpotlightProcessAndJXATests {
         #expect(cat == "потоковый ввод")
     }
 
+    @Test func processRunnerSeparatesStderrWhenRequested() async throws {
+        let sh = URL(fileURLWithPath: "/bin/sh")
+
+        let merged = try await SpotlightProcess.run(sh, ["-c", "echo out; echo err >&2"])
+        #expect(merged.contains("out"))
+        #expect(merged.contains("err"))
+
+        let clean = try await SpotlightProcess.run(sh, ["-c", "echo out; echo err >&2"], mergeStderr: false)
+        #expect(clean == "out")
+
+        do {
+            _ = try await SpotlightProcess.run(sh, ["-c", "echo out; echo err >&2; exit 3"], mergeStderr: false)
+            Issue.record("Expected non-zero exit to throw")
+        } catch SpotlightProcessError.nonZeroExit(let status, let output) {
+            #expect(status == 3)
+            #expect(output.contains("out"))
+            #expect(output.contains("err"))
+        }
+    }
+
     @Test func processRunnerFinishesWhenCancelledImmediately() async {
         for _ in 0..<20 {
             let task = Task {

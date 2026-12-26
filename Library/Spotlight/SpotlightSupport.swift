@@ -27,9 +27,12 @@ enum SpotlightProcessError: LocalizedError {
 
 enum SpotlightProcess {
     static func run(
-        _ binary: URL, _ arguments: [String], stdin: Data? = nil, timeout: TimeInterval = 20, directory: URL? = nil
+        _ binary: URL, _ arguments: [String], stdin: Data? = nil, timeout: TimeInterval = 20, directory: URL? = nil,
+        mergeStderr: Bool = true
     ) async throws -> String {
-        let result = try await runResult(binary, arguments, stdin: stdin, timeout: timeout, directory: directory)
+        let result = try await runResult(
+            binary, arguments, stdin: stdin, timeout: timeout, directory: directory, mergeStderr: mergeStderr
+        )
         guard !result.timedOut else {
             throw SpotlightProcessError.timedOut(result.output)
         }
@@ -40,9 +43,12 @@ enum SpotlightProcess {
     }
 
     static func runResult(
-        _ binary: URL, _ arguments: [String], stdin: Data? = nil, timeout: TimeInterval = 20, directory: URL? = nil
+        _ binary: URL, _ arguments: [String], stdin: Data? = nil, timeout: TimeInterval = 20, directory: URL? = nil,
+        mergeStderr: Bool = true
     ) async throws -> (output: String, status: Int32, timedOut: Bool) {
-        let box = SpotlightProcessBox(binary: binary, arguments: arguments, stdin: stdin, directory: directory)
+        let box = SpotlightProcessBox(
+            binary: binary, arguments: arguments, stdin: stdin, directory: directory, mergeStderr: mergeStderr
+        )
         let gate = SpotlightResumeGate()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
@@ -113,16 +119,20 @@ private final class SpotlightProcessBox: @unchecked Sendable {
 
     private let process = Process()
     private let outputPipe = Pipe()
+    private let errorPipe = Pipe()
     private let stdinData: Data?
     private let collected = SpotlightOutputBuffer()
+    private let errorCollected = SpotlightOutputBuffer()
+    private let mergeStderr: Bool
     private let state = Mutex((terminated: false, launched: false, timedOut: false))
 
-    init(binary: URL, arguments: [String], stdin: Data?, directory: URL?) {
+    init(binary: URL, arguments: [String], stdin: Data?, directory: URL?, mergeStderr: Bool) {
         process.executableURL = binary
         process.arguments = arguments
         process.currentDirectoryURL = directory
         process.standardOutput = outputPipe
-        process.standardError = outputPipe
+        process.standardError = mergeStderr ? outputPipe : errorPipe
+        self.mergeStderr = mergeStderr
         stdinData = stdin
         if stdin != nil { process.standardInput = Pipe() }
     }
@@ -144,16 +154,38 @@ private final class SpotlightProcessBox: @unchecked Sendable {
                 handle.readabilityHandler = nil
             }
         }
+        let errorReader = errorPipe.fileHandleForReading
+        if !mergeStderr {
+            _ = fcntl(errorReader.fileDescriptor, F_SETFL, O_NONBLOCK)
+            errorReader.readabilityHandler = { [weak self] handle in
+                guard let self else { return }
+                if !self.errorCollected.read(from: handle.fileDescriptor) {
+                    handle.readabilityHandler = nil
+                }
+            }
+        }
         process.terminationHandler = { [weak self] finishedProcess in
             guard let self else { return }
             let reader = self.outputPipe.fileHandleForReading
             reader.readabilityHandler = nil
             let data = self.collected.finish(draining: reader.fileDescriptor)
+            var errorText = ""
+            if !self.mergeStderr {
+                let errorReader = self.errorPipe.fileHandleForReading
+                errorReader.readabilityHandler = nil
+                let errorData = self.errorCollected.finish(draining: errorReader.fileDescriptor)
+                errorText = String(
+                    decoding: errorData.prefix(Self.maxOutputBytes), as: UTF8.self
+                ).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
             let timedOut = self.state.withLock { $0.timedOut }
             let prefix = data.prefix(Self.maxOutputBytes)
             var text = String(decoding: prefix, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
             if data.count > Self.maxOutputBytes {
                 text += "\n" + localizedString("[output truncated]")
+            }
+            if !errorText.isEmpty, finishedProcess.terminationStatus != 0 {
+                text += text.isEmpty ? errorText : "\n" + errorText
             }
             completion(SpotlightProcessBoxResult(output: text, status: finishedProcess.terminationStatus, timedOut: timedOut))
         }
@@ -167,11 +199,13 @@ private final class SpotlightProcessBox: @unchecked Sendable {
             }
             if !launched {
                 reader.readabilityHandler = nil
+                if !mergeStderr { errorReader.readabilityHandler = nil }
                 completion(SpotlightProcessBoxResult(output: "", status: -1, timedOut: false))
                 return
             }
         } catch {
             reader.readabilityHandler = nil
+            if !mergeStderr { errorReader.readabilityHandler = nil }
             onLaunchFailure(error)
             return
         }
@@ -233,7 +267,7 @@ enum SpotlightJXA {
         do {
             let raw = try await SpotlightProcess.run(
                 URL(fileURLWithPath: "/usr/bin/osascript"), ["-l", "JavaScript", "-"],
-                stdin: Data(script.utf8), timeout: timeout
+                stdin: Data(script.utf8), timeout: timeout, mergeStderr: false
             )
             return raw.trimmingCharacters(in: .whitespacesAndNewlines)
         } catch SpotlightProcessError.nonZeroExit(_, let output) {
