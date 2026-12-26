@@ -7,8 +7,7 @@ import Foundation
 import Testing
 @testable import System_Spinner
 
-@MainActor
-private final class FakeSpotlightSource: SpotlightSearchSource {
+private final class FakeSpotlightSource: SpotlightSearchSource, @unchecked Sendable {
     let source: SpotlightSource
     var results: [SpotlightResult] = []
     var error: Error?
@@ -392,7 +391,7 @@ struct SpotlightSourcesTests {
         #expect(mailHTML.contains("Quarterly report") && mailHTML.contains("Inbox"))
     }
 
-    @Test("Relevance and coordinator grouping are ordered, grouped and stable")
+    @Test("Relevance and coordinator ranking are weighted and stable")
     func relevanceAndGrouping() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         #expect(SpotlightRelevance.score(title: "Shopping", query: "shopping")
@@ -409,15 +408,40 @@ struct SpotlightSourcesTests {
             result(id: "n3", kind: .note, title: "shopping"),
         ]
         let grouped = SpotlightSearchCoordinator.groupAndSort(input, query: "shopping")
-        let kindIndices = grouped.compactMap { SpotlightSearchCoordinator.kindOrder.firstIndex(of: $0.kind) }
-        #expect(kindIndices == kindIndices.sorted())
-        #expect(grouped.last?.kind == .file)
+        #expect(grouped.map(\.id) == ["n3", "f2", "f1", "n2", "n1"])
         let notes = grouped.filter { $0.kind == .note }.map(\.id)
         #expect(notes.first == "n3")
         let files = grouped.filter { $0.kind == .file }
         #expect(files.count == 2)
         #expect(files.first?.date == now)
         #expect(grouped.filter { $0.id == "n3" }.count == 1)
+    }
+
+    @Test("Filename matches remain visible beside personal results")
+    func filenameMatchesRemainVisible() {
+        let input = [
+            result(id: "contact", kind: .contact, title: "Тимур Абакумов"),
+            result(id: "event-1", kind: .event, title: "Планы по работам"),
+            result(id: "event-2", kind: .event, title: "Демо"),
+            result(id: "event-3", kind: .event, title: "Встреча"),
+            result(id: "2024", kind: .file, title: "АБ Личный кабинет B2B 2024"),
+            result(id: "2025", kind: .file, title: "АБ Личный кабинет B2B 2025"),
+            result(id: "2026", kind: .file, title: "АБ Личный кабинет B2B 2026"),
+        ]
+
+        let sorted = SpotlightSearchCoordinator.groupAndSort(input, query: "АБ личный")
+        let visible = SpotlightViewModel.mergedSearchItems(
+            leadingItems: [], currentItems: [], results: sorted, query: "АБ личный"
+        )
+        #expect(Array(visible.map(\.id).prefix(3)) == [
+            "result:file:2024", "result:file:2025", "result:file:2026",
+        ])
+
+        let exactContact = result(id: "exact", kind: .contact, title: "АБ личный")
+        let weighted = SpotlightSearchCoordinator.groupAndSort(
+            [input[4], exactContact], query: "АБ личный"
+        )
+        #expect(weighted.map(\.id) == ["exact", "2024"])
     }
 
     @Test("Unified linguistic parsing routes and cleans domain queries")
@@ -455,7 +479,28 @@ struct SpotlightSourcesTests {
         )
     }
 
-    @Test("Single-word person searches return fast local results without waiting for slow sources")
+    @Test("Coordinator publishes cumulative results as sources finish")
+    func incrementalSourceResults() async {
+        let files = FakeSpotlightSource(.files)
+        files.results = [result(id: "file", kind: .file, title: "report")]
+        let notes = FakeSpotlightSource(.notes)
+        notes.delay = .milliseconds(100)
+        notes.results = [result(id: "note", kind: .note, title: "Other report")]
+        let coordinator = SpotlightSearchCoordinator(
+            sources: [notes, files], enabledSources: [.notes, .files]
+        )
+        var updates: [[String]] = []
+
+        let batch = await coordinator.search(query: "report") { update in
+            updates.append(update.results.map(\.id))
+        }
+
+        #expect(updates.first == ["file"])
+        #expect(updates.count == 2)
+        #expect(batch.results.map(\.id) == ["file", "note"])
+    }
+
+    @Test("Single-word person searches include the remaining enabled sources")
     func prioritizedPersonSearch() async {
         let contacts = FakeSpotlightSource(.contacts)
         contacts.results = [result(id: "c1", kind: .contact, title: "Налетов")]
@@ -469,8 +514,8 @@ struct SpotlightSourcesTests {
         )
         let batch = await coordinator.search(query: "Налетов")
         #expect(batch.results.map(\.id) == ["c1", "e1"])
-        #expect(files.calls.isEmpty)
-        #expect(mail.calls.isEmpty)
+        #expect(files.calls == ["Налетов"])
+        #expect(mail.calls == ["Налетов"])
     }
 
     @Test("Coordinator skips disabled categories, enforces limit 5 and isolates errors")

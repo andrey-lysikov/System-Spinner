@@ -46,6 +46,7 @@ final class SpotlightViewModel {
     let commandIndex: SpotlightCommandIndex
     @ObservationIgnored private let coordinator: SpotlightSearchCoordinator
     @ObservationIgnored private let preferences = Preferences.shared
+    @ObservationIgnored private let backgroundSearchDelay: Duration
 
     var input = "" {
         didSet {
@@ -89,6 +90,7 @@ final class SpotlightViewModel {
     @ObservationIgnored private var generation: UInt64 = 0
     @ObservationIgnored private var completionReplacement: String?
     @ObservationIgnored private var actionInFlight = false
+    @ObservationIgnored private var acceptsBackgroundResults = false
     @ObservationIgnored private var instantActionLocked = false
     @ObservationIgnored private var lastCompletedCreationKey: String?
     @ObservationIgnored private var commandProcess: SpotlightCommandProcess?
@@ -98,11 +100,13 @@ final class SpotlightViewModel {
     init(
         applicationIndex: SpotlightApplicationIndex = SpotlightApplicationIndex(),
         commandIndex: SpotlightCommandIndex = SpotlightCommandIndex(),
-        coordinator: SpotlightSearchCoordinator = SpotlightSearchCoordinator()
+        coordinator: SpotlightSearchCoordinator = SpotlightSearchCoordinator(),
+        backgroundSearchDelay: Duration = .seconds(1)
     ) {
         self.applicationIndex = applicationIndex
         self.commandIndex = commandIndex
         self.coordinator = coordinator
+        self.backgroundSearchDelay = backgroundSearchDelay
     }
 
     isolated deinit {
@@ -130,11 +134,6 @@ final class SpotlightViewModel {
         }
     }
     var isInputLocked: Bool { commandRun?.isRunning == true }
-
-    var copyableCard: SpotlightIntentCard? {
-        guard case .intent(let card) = selectedItem, card.copyValue != nil else { return nil }
-        return card
-    }
 
     func start() {
         guard !isStarted else { return }
@@ -172,6 +171,7 @@ final class SpotlightViewModel {
         hasExplicitSelection = false
         onSelectionPreviewChanged?(nil)
         input = ""
+        acceptsBackgroundResults = false
         isStarted = false
     }
 
@@ -198,6 +198,7 @@ final class SpotlightViewModel {
         personalTask?.cancel()
         rateTask = nil
         generation &+= 1
+        acceptsBackgroundResults = false
         isSearching = false
         confirmationTask?.cancel()
         confirmationTask = nil
@@ -250,7 +251,10 @@ final class SpotlightViewModel {
 
     private func updateItems(_ newItems: [SpotlightPanelItem]) {
         items = newItems
-        selectedID = SpotlightPanelPlacement.resolvedSelection(current: selectedID, ids: newItems.map(\.id))
+        let ids = newItems.map(\.id)
+        selectedID = hasExplicitSelection
+            ? SpotlightPanelPlacement.resolvedSelection(current: selectedID, ids: ids)
+            : ids.first
         onSelectionPreviewChanged?(selectedPreview)
     }
 
@@ -265,6 +269,7 @@ final class SpotlightViewModel {
         feedbackTask?.cancel()
         feedbackTask = nil
         generation &+= 1
+        acceptsBackgroundResults = true
         hasExplicitSelection = false
         completion = ""
         completionReplacement = nil
@@ -306,7 +311,10 @@ final class SpotlightViewModel {
                     let matches = applicationMatches(for: applicationQuery, limit: 5)
                     if !matches.isEmpty {
                         updateCompletion(for: matches[0], query: applicationQuery)
-                        updateItems(matches.map { .application($0) })
+                        startSearch(
+                            query: applicationQuery, leadingItems: matches.map { .application($0) },
+                            webFallback: webFallback
+                        )
                         return
                     }
                 }
@@ -436,33 +444,118 @@ final class SpotlightViewModel {
         )
     }
 
+    private func searchBatchAfterDelay(
+        query: String, token: UInt64, delay: Duration,
+        onUpdate: @escaping (SpotlightSearchBatch) -> Void = { _ in }
+    ) async -> SpotlightSearchBatch {
+        guard !query.isEmpty else { return SpotlightSearchBatch() }
+        do {
+            try await Task.sleep(for: delay)
+        } catch {
+            return SpotlightSearchBatch()
+        }
+        guard !Task.isCancelled, generation == token else { return SpotlightSearchBatch() }
+        return await coordinator.search(query: query, onUpdate: onUpdate)
+    }
+
     private func startSearch(
         query: String, leadingItems: [SpotlightPanelItem], webFallback: String? = nil,
         source: SpotlightSource? = nil
     ) {
-        if leadingItems.isEmpty {
-            updateItems([.intent(Self.makeSearchActivityCard(for: query, source: source))])
-        } else {
-            updateItems(leadingItems)
-        }
+        updateItems(
+            leadingItems.isEmpty
+                ? [.intent(Self.makeSearchActivityCard(for: query, source: source))]
+                : leadingItems
+        )
         isSearching = true
         let token = generation
         searchTask = Task { [weak self] in
-            do {
-                try await Task.sleep(for: .milliseconds(450))
-            } catch {
-                return
-            }
-            guard let self, !Task.isCancelled, self.generation == token else { return }
-            await self.performSearch(query: query, leadingItems: leadingItems, webFallback: webFallback)
+            guard let self else { return }
+            let batch = await self.searchBatchAfterDelay(
+                query: query, token: token, delay: self.backgroundSearchDelay,
+                onUpdate: { batch in
+                    guard self.generation == token, self.acceptsBackgroundResults, !batch.results.isEmpty else { return }
+                    self.applySearchBatch(
+                        query: query, leadingItems: leadingItems, batch: batch, finishesSearch: false
+                    )
+                }
+            )
+            guard !Task.isCancelled, self.generation == token else { return }
+            await self.performSearch(
+                query: query, leadingItems: leadingItems, webFallback: webFallback, batch: batch
+            )
         }
     }
 
 
 
+    static let fastLayerBonus = 1000
+
+    static func mergedSearchItems(
+        leadingItems: [SpotlightPanelItem], currentItems: [SpotlightPanelItem], results: [SpotlightResult],
+        query: String
+    ) -> [SpotlightPanelItem] {
+        func score(_ item: SpotlightPanelItem) -> Int {
+            switch item {
+            case .application(let app):
+                SpotlightRelevance.score(title: app.name, query: query) + fastLayerBonus
+            case .command(let invocation):
+                SpotlightRelevance.score(title: invocation.input, query: query) + fastLayerBonus
+            case .intent(let card):
+                SpotlightRelevance.score(title: card.title, subtitle: card.result, detail: card.detail, query: query)
+            case .result(let result):
+                SpotlightRelevance.score(
+                    title: result.title, subtitle: result.subtitle, detail: result.detail, query: query
+                )
+            }
+        }
+        func priority(_ item: SpotlightPanelItem) -> Int {
+            switch item {
+            case .command: 0
+            case .application: 1
+            case .intent: SpotlightSearchCoordinator.kindOrder.count + 2
+            case .result(let result):
+                (SpotlightSearchCoordinator.kindOrder.firstIndex(of: result.kind) ?? SpotlightSearchCoordinator.kindOrder.count) + 2
+            }
+        }
+        func title(_ item: SpotlightPanelItem) -> String {
+            switch item {
+            case .application(let app): app.name
+            case .command(let invocation): invocation.input
+            case .intent(let card): card.title
+            case .result(let result): result.title
+            }
+        }
+
+        let primary = currentItems.filter { item in
+            if case .intent(let card) = item, card.id.hasPrefix("intent-search-") { return false }
+            return true
+        }
+        var seen = Set<String>()
+        let unique = (leadingItems + primary + results.map(SpotlightPanelItem.result)).filter { item in
+            seen.insert(item.id).inserted
+        }
+        return unique.enumerated().sorted { lhs, rhs in
+            let leftScore = score(lhs.element)
+            let rightScore = score(rhs.element)
+            if leftScore != rightScore { return leftScore > rightScore }
+            let leftPriority = priority(lhs.element)
+            let rightPriority = priority(rhs.element)
+            if leftPriority != rightPriority { return leftPriority < rightPriority }
+            let leftDate: Date
+            let rightDate: Date
+            if case .result(let result) = lhs.element { leftDate = result.date ?? .distantPast } else { leftDate = .distantPast }
+            if case .result(let result) = rhs.element { rightDate = result.date ?? .distantPast } else { rightDate = .distantPast }
+            if leftDate != rightDate { return leftDate > rightDate }
+            let titleOrder = title(lhs.element).localizedStandardCompare(title(rhs.element))
+            if titleOrder != .orderedSame { return titleOrder == .orderedAscending }
+            return lhs.offset < rhs.offset
+        }.map(\.element)
+    }
+
     private func performSearch(
         query: String, leadingItems: [SpotlightPanelItem], webFallback: String? = nil,
-        batch: SpotlightSearchBatch? = nil
+        batch: SpotlightSearchBatch? = nil, finishesSearch: Bool = true
     ) async {
         let resolvedBatch: SpotlightSearchBatch
         if let batch {
@@ -470,20 +563,27 @@ final class SpotlightViewModel {
         } else {
             resolvedBatch = await coordinator.search(query: query)
         }
-        guard !Task.isCancelled, commandRun == nil else { return }
-        searchErrors = resolvedBatch.errors
-        var seen = Set<String>()
-        var results: [SpotlightPanelItem] = []
-        for result in resolvedBatch.results {
-            let item = SpotlightPanelItem.result(result)
-            if seen.insert(item.id).inserted { results.append(item) }
-        }
-        let combined = Array((leadingItems + results).prefix(5))
-        if combined.isEmpty, resolvedBatch.errors.isEmpty, let webFallback {
+        guard !Task.isCancelled else { return }
+        applySearchBatch(
+            query: query, leadingItems: leadingItems, webFallback: webFallback,
+            batch: resolvedBatch, finishesSearch: finishesSearch
+        )
+    }
+
+    private func applySearchBatch(
+        query: String, leadingItems: [SpotlightPanelItem], webFallback: String? = nil,
+        batch: SpotlightSearchBatch, finishesSearch: Bool
+    ) {
+        guard commandRun == nil else { return }
+        searchErrors = batch.errors
+        let combined = Self.mergedSearchItems(
+            leadingItems: leadingItems, currentItems: items, results: batch.results, query: query
+        )
+        if combined.isEmpty, batch.errors.isEmpty, let webFallback {
             startWebSearch(webFallback)
             return
         }
-        isSearching = false
+        if finishesSearch { isSearching = false }
         updateItems(combined)
     }
 
@@ -694,7 +794,7 @@ final class SpotlightViewModel {
                         query: query, date: date, endDate: endDate, limit: limit ?? 5,
                         countOnly: count, allowEmptyQuery: true
                     )
-                    results = batch.hits.map { SpotlightMailSource.makeResult(from: $0) }
+                    results = SpotlightMailSource.makeResults(from: batch.hits)
                     countOnly = count
                     if count { totalCount = batch.total }
                 case .calendarSearch(let query, let date, let endDate, let count):
@@ -1164,10 +1264,6 @@ final class SpotlightViewModel {
     }
 
     // Commands
-
-    func stopCommandRun() {
-        commandProcess?.terminate()
-    }
 
     func cancelCurrentAction() {
         searchTask?.cancel()

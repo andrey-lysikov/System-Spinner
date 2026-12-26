@@ -4,7 +4,7 @@
 import EventKit
 import Foundation
 
-private struct SourceBox: @unchecked Sendable {
+private struct SourceBox: Sendable {
     let kind: SpotlightSource
     let source: any SpotlightSearchSource
 }
@@ -84,14 +84,6 @@ enum SpotlightFormatting {
         return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
-    static func shortDate(_ date: Date?) -> String? {
-        guard let date else { return nil }
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .none
-        return formatter.string(from: date)
-    }
-
     static func dateTime(_ date: Date?) -> String? {
         guard let date else { return nil }
         let formatter = DateFormatter()
@@ -159,7 +151,7 @@ final class SpotlightSearchCoordinator {
     static let perSourceLimit = 5
 
     static let kindOrder: [SpotlightResultKind] = [
-        .application, .web, .contact, .event, .reminder, .note, .message, .file,
+        .application, .web, .file, .contact, .event, .reminder, .note, .message,
     ]
 
     private let preferences: Preferences
@@ -222,7 +214,9 @@ final class SpotlightSearchCoordinator {
         return candidates.filter { enabled.contains($0.source) }
     }
 
-    func search(query: String) async -> SpotlightSearchBatch {
+    func search(
+        query: String, onUpdate: @escaping (SpotlightSearchBatch) -> Void = { _ in }
+    ) async -> SpotlightSearchBatch {
         let original = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !original.isEmpty, !Task.isCancelled else { return SpotlightSearchBatch() }
         let request = SpotlightLanguageParser.searchRequest(original)
@@ -234,18 +228,12 @@ final class SpotlightSearchCoordinator {
             availableSources.filter { selected.contains($0.source) }
         } ?? availableSources
         guard !sources.isEmpty else { return SpotlightSearchBatch() }
-        if request.sources == nil, original.split(separator: " ").count == 1 {
-            let prioritized = sources.filter { [.contacts, .calendar, .reminders].contains($0.source) }
-            if !prioritized.isEmpty {
-                let batch = await searchSources(prioritized, query: trimmed)
-                if !batch.results.isEmpty { return batch }
-            }
-        }
-        return await searchSources(sources, query: trimmed)
+        return await searchSources(sources, query: trimmed, onUpdate: onUpdate)
     }
 
     private func searchSources(
-        _ sources: [any SpotlightSearchSource], query trimmed: String
+        _ sources: [any SpotlightSearchSource], query trimmed: String,
+        onUpdate: @escaping (SpotlightSearchBatch) -> Void
     ) async -> SpotlightSearchBatch {
         let limit = Self.perSourceLimit
 
@@ -266,12 +254,16 @@ final class SpotlightSearchCoordinator {
                     group.cancelAll()
                     break
                 }
+                onUpdate(Self.makeBatch(from: collected, query: trimmed))
             }
             return collected
         }
 
         if Task.isCancelled { return SpotlightSearchBatch() }
+        return Self.makeBatch(from: outcomes, query: trimmed)
+    }
 
+    private static func makeBatch(from outcomes: [SourceOutcome], query: String) -> SpotlightSearchBatch {
         let sourceOrder = Dictionary(uniqueKeysWithValues: SpotlightSource.allCases.enumerated().map { ($1, $0) })
         var errorMessages: [(order: Int, text: String)] = []
         for outcome in outcomes {
@@ -286,11 +278,11 @@ final class SpotlightSearchCoordinator {
         var seenErrors = Set<String>()
         let errors = errorMessages.map(\.text).filter { seenErrors.insert($0).inserted }
 
-        let results = Self.groupAndSort(outcomes.flatMap(\.results), query: trimmed)
+        let results = Self.groupAndSort(outcomes.flatMap(\.results), query: query)
         return SpotlightSearchBatch(results: results, errors: errors)
     }
 
-    private static func runSource(
+    nonisolated private static func runSource(
         _ source: any SpotlightSearchSource, query: String, limit: Int
     ) async -> SourceOutcome {
         let kind = source.source
@@ -307,20 +299,28 @@ final class SpotlightSearchCoordinator {
     }
 
     static func groupAndSort(_ results: [SpotlightResult], query: String) -> [SpotlightResult] {
-        var grouped: [Int: [SpotlightResult]] = [:]
-        for result in results {
-            let index = kindOrder.firstIndex(of: result.kind) ?? kindOrder.count
-            grouped[index, default: []].append(result)
-        }
-        var output: [SpotlightResult] = []
-        for index in grouped.keys.sorted() {
-            let ranked = SpotlightRelevance.rank(grouped[index] ?? [], query: query)
-            var seen = Set<String>()
-            for result in ranked where seen.insert(result.id).inserted {
-                output.append(result)
-            }
-        }
-        return output
+        var seen: [SpotlightResultKind: Set<String>] = [:]
+        let unique = results.filter { seen[$0.kind, default: []].insert($0.id).inserted }
+        return unique.enumerated().sorted { lhs, rhs in
+            let left = lhs.element
+            let right = rhs.element
+            let leftScore = SpotlightRelevance.score(
+                title: left.title, subtitle: left.subtitle, detail: left.detail, query: query
+            )
+            let rightScore = SpotlightRelevance.score(
+                title: right.title, subtitle: right.subtitle, detail: right.detail, query: query
+            )
+            if leftScore != rightScore { return leftScore > rightScore }
+            let leftKind = kindOrder.firstIndex(of: left.kind) ?? kindOrder.count
+            let rightKind = kindOrder.firstIndex(of: right.kind) ?? kindOrder.count
+            if leftKind != rightKind { return leftKind < rightKind }
+            let leftDate = left.date ?? .distantPast
+            let rightDate = right.date ?? .distantPast
+            if leftDate != rightDate { return leftDate > rightDate }
+            let titleOrder = left.title.localizedStandardCompare(right.title)
+            if titleOrder != .orderedSame { return titleOrder == .orderedAscending }
+            return lhs.offset < rhs.offset
+        }.map(\.element)
     }
 }
 

@@ -78,7 +78,7 @@ enum SpotlightPanelPlacement {
     static func automaticResultsHeight(contentHeight: CGFloat, itemCount: Int, available: CGFloat) -> CGFloat {
         guard contentHeight > 0, itemCount > 0 else { return 0 }
         let rowHeight = contentHeight / CGFloat(itemCount)
-        return min(contentHeight, rowHeight * 4, available)
+        return min(contentHeight, rowHeight * 5, available)
     }
 
     static func fittedFrame(
