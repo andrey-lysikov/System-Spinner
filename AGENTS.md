@@ -108,7 +108,7 @@
 ## Проверка
 
 - `DEVELOPMENT_TEAM`, подпись и Hardened Runtime приложения/тестового target согласованы; тесты — без `CODE_SIGNING_ALLOWED=NO`.
-- Тесты: изолированный UserDefaults-домен `SystemSpinner.Tests` (`Stored` по `XCTestConfigurationFilePath`); `SpotlightCommandVisibilityTests` сериализован из-за общих флагов.
+- Тесты: изолированный UserDefaults-домен `SystemSpinner.Tests` (`Stored` по `XCTestConfigurationFilePath`); `SpotlightPanelSharedStateTests` — сериализованный родитель вложенных `SpotlightCommandVisibilityTests` и `SpotlightSearchActivityTests`, так как они разделяют флаги `Preferences.shared` и могут перемешиваться в `await` (`.serialized` сюиты действует только внутри неё).
 
 Стандартная команда:
 

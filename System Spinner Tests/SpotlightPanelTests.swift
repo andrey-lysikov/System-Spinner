@@ -102,343 +102,345 @@ struct SpotlightPanelSelectionTests {
 }
 
 
-@Suite("Spotlight command visibility", .serialized)
-struct SpotlightCommandVisibilityTests {
-    @Test("Finished output is cleared on hide while a running command is retained")
-    @MainActor
-    func finishedOutputIsClearedOnHide() async throws {
-        let preferences = Preferences.shared
-        let previousCommands = preferences.spotlightCommandsEnabled
-        let previousApplications = preferences.spotlightApplicationsEnabled
+@Suite("Spotlight panel shared state", .serialized)
+struct SpotlightPanelSharedStateTests {
+    @Suite("Spotlight command visibility")
+    struct SpotlightCommandVisibilityTests {
+        @Test("Finished output is cleared on hide while a running command is retained")
+        @MainActor
+        func finishedOutputIsClearedOnHide() async throws {
+            let preferences = Preferences.shared
+            let previousCommands = preferences.spotlightCommandsEnabled
+            let previousApplications = preferences.spotlightApplicationsEnabled
 
-        let index = SpotlightCommandIndex()
-        let viewModel = SpotlightViewModel(commandIndex: index)
-        defer {
+            let index = SpotlightCommandIndex()
+            let viewModel = SpotlightViewModel(commandIndex: index)
+            defer {
+                viewModel.cancelCurrentAction()
+                viewModel.stop()
+                preferences.spotlightCommandsEnabled = previousCommands
+                preferences.spotlightApplicationsEnabled = previousApplications
+            }
+
+            index.refresh()
+            for _ in 0..<100 {
+                if index.match("echo hidden-output")?.mode == .inline, index.match("cat")?.mode == .inline { break }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+
+            preferences.spotlightCommandsEnabled = true
+            preferences.spotlightApplicationsEnabled = false
+            viewModel.input = "echo hidden-output"
+            viewModel.performSelected()
+            for _ in 0..<100 {
+                if viewModel.commandRun?.isRunning == false { break }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            let finished = try #require(viewModel.commandRun)
+            #expect(!finished.isRunning)
+            #expect(finished.output.contains("hidden-output"))
+
+            viewModel.panelDidHide()
+            #expect(viewModel.commandRun == nil)
+
+            viewModel.input = "cat"
+            viewModel.performSelected()
+            #expect(viewModel.commandRun?.isRunning == true)
+            viewModel.panelDidHide()
+            #expect(viewModel.commandRun?.isRunning == true)
+            #expect(viewModel.isInputLocked)
             viewModel.cancelCurrentAction()
-            viewModel.stop()
-            preferences.spotlightCommandsEnabled = previousCommands
-            preferences.spotlightApplicationsEnabled = previousApplications
+            #expect(!viewModel.isInputLocked)
         }
 
-        index.refresh()
-        for _ in 0..<100 {
-            if index.match("echo hidden-output")?.mode == .inline, index.match("cat")?.mode == .inline { break }
-            try await Task.sleep(for: .milliseconds(100))
-        }
+        @Test("Starting a command prevents delayed search results from replacing its output")
+        @MainActor
+        func commandStartCancelsPendingSearch() async throws {
+            let preferences = Preferences.shared
+            let keys: [ReferenceWritableKeyPath<Preferences, Bool>] = [
+                \.spotlightCommandsEnabled, \.spotlightApplicationsEnabled,
+                \.spotlightFilesEnabled, \.spotlightContactsEnabled, \.spotlightCalendarEnabled,
+                \.spotlightNotesEnabled, \.spotlightMailEnabled,
+            ]
+            let previous = keys.map { preferences[keyPath: $0] }
+            for key in keys { preferences[keyPath: key] = false }
+            preferences.spotlightCommandsEnabled = true
 
-        preferences.spotlightCommandsEnabled = true
-        preferences.spotlightApplicationsEnabled = false
-        viewModel.input = "echo hidden-output"
-        viewModel.performSelected()
-        for _ in 0..<100 {
-            if viewModel.commandRun?.isRunning == false { break }
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        let finished = try #require(viewModel.commandRun)
-        #expect(!finished.isRunning)
-        #expect(finished.output.contains("hidden-output"))
+            let index = SpotlightCommandIndex()
+            let viewModel = SpotlightViewModel(commandIndex: index)
+            defer {
+                viewModel.cancelCurrentAction()
+                viewModel.stop()
+                for (key, value) in zip(keys, previous) { preferences[keyPath: key] = value }
+            }
 
-        viewModel.panelDidHide()
-        #expect(viewModel.commandRun == nil)
+            index.refresh()
+            for _ in 0..<100 {
+                if index.match("cat")?.mode == .inline { break }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            viewModel.input = "cat"
+            viewModel.performSelected()
+            #expect(viewModel.commandRun?.isRunning == true)
 
-        viewModel.input = "cat"
-        viewModel.performSelected()
-        #expect(viewModel.commandRun?.isRunning == true)
-        viewModel.panelDidHide()
-        #expect(viewModel.commandRun?.isRunning == true)
-        #expect(viewModel.isInputLocked)
-        viewModel.cancelCurrentAction()
-        #expect(!viewModel.isInputLocked)
-    }
-
-    @Test("Starting a command prevents delayed search results from replacing its output")
-    @MainActor
-    func commandStartCancelsPendingSearch() async throws {
-        let preferences = Preferences.shared
-        let keys: [ReferenceWritableKeyPath<Preferences, Bool>] = [
-            \.spotlightCommandsEnabled, \.spotlightApplicationsEnabled,
-            \.spotlightFilesEnabled, \.spotlightContactsEnabled, \.spotlightCalendarEnabled,
-            \.spotlightNotesEnabled, \.spotlightMailEnabled,
-        ]
-        let previous = keys.map { preferences[keyPath: $0] }
-        for key in keys { preferences[keyPath: key] = false }
-        preferences.spotlightCommandsEnabled = true
-
-        let index = SpotlightCommandIndex()
-        let viewModel = SpotlightViewModel(commandIndex: index)
-        defer {
+            try await Task.sleep(for: .milliseconds(700))
+            #expect(viewModel.items.isEmpty)
+            #expect(viewModel.selectedItem == nil)
+            #expect(!viewModel.isSearching)
+            #expect(viewModel.isInputLocked)
             viewModel.cancelCurrentAction()
-            viewModel.stop()
-            for (key, value) in zip(keys, previous) { preferences[keyPath: key] = value }
+            #expect(!viewModel.isInputLocked)
         }
 
-        index.refresh()
-        for _ in 0..<100 {
-            if index.match("cat")?.mode == .inline { break }
-            try await Task.sleep(for: .milliseconds(100))
-        }
-        viewModel.input = "cat"
-        viewModel.performSelected()
-        #expect(viewModel.commandRun?.isRunning == true)
-
-        try await Task.sleep(for: .milliseconds(700))
-        #expect(viewModel.items.isEmpty)
-        #expect(viewModel.selectedItem == nil)
-        #expect(!viewModel.isSearching)
-        #expect(viewModel.isInputLocked)
-        viewModel.cancelCurrentAction()
-        #expect(!viewModel.isInputLocked)
-    }
-
-    @Test("Mail Enter hides the panel before a slow open finishes")
-    @MainActor
-    func mailEnterHidesImmediately() async throws {
-        let preferences = Preferences.shared
-        let previousApplications = preferences.spotlightApplicationsEnabled
-        let previousCommands = preferences.spotlightCommandsEnabled
-        preferences.spotlightApplicationsEnabled = false
-        preferences.spotlightCommandsEnabled = false
-        let coordinator = SpotlightSearchCoordinator(
-            sources: [OpenMailResultSource()], enabledSources: [.mail]
-        )
-        let viewModel = SpotlightViewModel(coordinator: coordinator)
-        defer {
-            viewModel.cancelCurrentAction()
-            viewModel.stop()
-            preferences.spotlightApplicationsEnabled = previousApplications
-            preferences.spotlightCommandsEnabled = previousCommands
-        }
-
-        viewModel.input = "редькин"
-        for _ in 0..<100 {
-            if case .result? = viewModel.selectedItem { break }
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        guard case .result? = viewModel.selectedItem else {
-            Issue.record("Expected a selected mail result")
-            return
-        }
-
-        var openedID: String?
-        viewModel.mailOpenHandler = { id in
-            openedID = id
-            try await Task.sleep(for: .milliseconds(200))
-            return true
-        }
-        var hideCount = 0
-        viewModel.onRequestHide = { _ in hideCount += 1 }
-        viewModel.performSelected()
-
-        #expect(hideCount == 1)
-        #expect(viewModel.input.isEmpty)
-        #expect(viewModel.confirmedItem?.id == "result:message:123")
-        for _ in 0..<100 {
-            if openedID != nil { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(openedID == "123")
-    }
-}
-
-
-@Suite("Spotlight search activity")
-struct SpotlightSearchActivityTests {
-    @Test("Loading source recognizes notes and reminders across app languages")
-    @MainActor
-    func loadingSourceRecognition() {
-        let notes = [
-            "заметки про отчет", "notes about report", "Notizen Bericht", "notes rapport",
-            "note rapporto", "ملاحظات التقرير", "メモ レポート", "笔记 报告",
-        ]
-        for query in notes {
-            #expect(SpotlightViewModel.searchActivitySource(for: query) == .notes, "Input: \(query)")
-        }
-        let reminders = [
-            "напоминания на завтра", "reminders for tomorrow", "Erinnerungen morgen", "rappels demain",
-            "promemoria domani", "تذكيرات غدا", "明日のリマインダー", "明天的提醒",
-        ]
-        for query in reminders {
-            #expect(SpotlightViewModel.searchActivitySource(for: query) == .reminders, "Input: \(query)")
-        }
-        #expect(SpotlightViewModel.searchActivitySource(for: "квартальный отчет") == nil)
-    }
-
-    @Test("Notes search shows only a localized loading card")
-    @MainActor
-    func notesLoadingCard() {
-        let preferences = Preferences.shared
-        let previousApplications = preferences.spotlightApplicationsEnabled
-        let previousCommands = preferences.spotlightCommandsEnabled
-        preferences.spotlightApplicationsEnabled = false
-        preferences.spotlightCommandsEnabled = false
-        let viewModel = SpotlightViewModel()
-        defer {
-            viewModel.cancelCurrentAction()
-            viewModel.stop()
-            preferences.spotlightApplicationsEnabled = previousApplications
-            preferences.spotlightCommandsEnabled = previousCommands
-        }
-
-        viewModel.input = "заметки про отчет"
-        guard case .intent(let card) = viewModel.items.first else {
-            Issue.record("Expected a loading intent")
-            return
-        }
-        #expect(viewModel.items.count == 1)
-        #expect(card.isLoading)
-        #expect(card.title == localizedString("Searching in Notes"))
-        #expect(card.amount.isEmpty && card.result.isEmpty && card.detail.isEmpty)
-        #expect(!viewModel.showsActivity)
-    }
-
-    @Test("Background search waits for its delay and runs off the main thread")
-    @MainActor
-    func delayedBackgroundSearch() async throws {
-        let preferences = Preferences.shared
-        let previousApplications = preferences.spotlightApplicationsEnabled
-        let previousCommands = preferences.spotlightCommandsEnabled
-        preferences.spotlightApplicationsEnabled = false
-        preferences.spotlightCommandsEnabled = false
-        let source = PanelResultSource()
-        let coordinator = SpotlightSearchCoordinator(sources: [source], enabledSources: [.files])
-        let viewModel = SpotlightViewModel(
-            coordinator: coordinator, backgroundSearchDelay: .milliseconds(30)
-        )
-        defer {
-            viewModel.stop()
-            preferences.spotlightApplicationsEnabled = previousApplications
-            preferences.spotlightCommandsEnabled = previousCommands
-        }
-
-        viewModel.input = "report"
-        #expect(source.calls.isEmpty)
-        for _ in 0..<100 {
-            if case .result? = viewModel.items.first { break }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        #expect(source.calls == ["report"])
-        #expect(source.wasMainThread == false)
-        #expect(viewModel.items.first?.id == "result:file:report")
-    }
-
-    @Test("Fast application results merge with delayed source results")
-    @MainActor
-    func primaryResultsMergeWithBackgroundSearch() async throws {
-        let preferences = Preferences.shared
-        let previousApplications = preferences.spotlightApplicationsEnabled
-        let previousCommands = preferences.spotlightCommandsEnabled
-        preferences.spotlightApplicationsEnabled = true
-        preferences.spotlightCommandsEnabled = false
-        let application = SpotlightApplication(
-            url: URL(fileURLWithPath: "/Applications/Safari.app"), name: "Safari"
-        )
-        let source = PanelResultSource()
-        let coordinator = SpotlightSearchCoordinator(sources: [source], enabledSources: [.files])
-        let viewModel = SpotlightViewModel(
-            applicationIndex: SpotlightApplicationIndex(applications: [application]),
-            coordinator: coordinator, backgroundSearchDelay: .milliseconds(30)
-        )
-        defer {
-            viewModel.stop()
-            preferences.spotlightApplicationsEnabled = previousApplications
-            preferences.spotlightCommandsEnabled = previousCommands
-        }
-
-        viewModel.input = "Safari"
-        #expect(viewModel.items.contains { $0.id == "application:/Applications/Safari.app" })
-        for _ in 0..<150 {
-            if viewModel.items.contains(where: { $0.id == "result:file:report" }), !viewModel.isSearching { break }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        #expect(source.calls == ["Safari"])
-        #expect(viewModel.items.contains { $0.id == "result:file:report" })
-        #expect(!viewModel.isSearching)
-    }
-
-    @Test("Reranking follows the first result until selection is explicit")
-    @MainActor
-    func rerankingSelection() async throws {
-        let preferences = Preferences.shared
-        let previousApplications = preferences.spotlightApplicationsEnabled
-        let previousCommands = preferences.spotlightCommandsEnabled
-        let previousWeb = preferences.spotlightWebSearchEnabled
-        preferences.spotlightApplicationsEnabled = false
-        preferences.spotlightCommandsEnabled = false
-        preferences.spotlightWebSearchEnabled = false
-        defer {
-            preferences.spotlightApplicationsEnabled = previousApplications
-            preferences.spotlightCommandsEnabled = previousCommands
-            preferences.spotlightWebSearchEnabled = previousWeb
-        }
-
-        func run(explicitSelection: Bool) async throws -> String? {
-            let file = StagedResultSource(
-                source: .files, delay: .milliseconds(20),
-                result: SpotlightResult(id: "weak", kind: .file, title: "Other")
+        @Test("Mail Enter hides the panel before a slow open finishes")
+        @MainActor
+        func mailEnterHidesImmediately() async throws {
+            let preferences = Preferences.shared
+            let previousApplications = preferences.spotlightApplicationsEnabled
+            let previousCommands = preferences.spotlightCommandsEnabled
+            preferences.spotlightApplicationsEnabled = false
+            preferences.spotlightCommandsEnabled = false
+            let coordinator = SpotlightSearchCoordinator(
+                sources: [OpenMailResultSource()], enabledSources: [.mail]
             )
-            let contact = StagedResultSource(
-                source: .contacts, delay: .milliseconds(100),
-                result: SpotlightResult(id: "exact", kind: .contact, title: "report")
-            )
+            let viewModel = SpotlightViewModel(coordinator: coordinator)
+            defer {
+                viewModel.cancelCurrentAction()
+                viewModel.stop()
+                preferences.spotlightApplicationsEnabled = previousApplications
+                preferences.spotlightCommandsEnabled = previousCommands
+            }
+
+            viewModel.input = "редькин"
+            for _ in 0..<100 {
+                if case .result? = viewModel.selectedItem { break }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            guard case .result? = viewModel.selectedItem else {
+                Issue.record("Expected a selected mail result")
+                return
+            }
+
+            var openedID: String?
+            viewModel.mailOpenHandler = { id in
+                openedID = id
+                try await Task.sleep(for: .milliseconds(200))
+                return true
+            }
+            var hideCount = 0
+            viewModel.onRequestHide = { _ in hideCount += 1 }
+            viewModel.performSelected()
+
+            #expect(hideCount == 1)
+            #expect(viewModel.input.isEmpty)
+            #expect(viewModel.confirmedItem?.id == "result:message:123")
+            for _ in 0..<100 {
+                if openedID != nil { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(openedID == "123")
+        }
+    }
+
+    @Suite("Spotlight search activity")
+    struct SpotlightSearchActivityTests {
+        @Test("Loading source recognizes notes and reminders across app languages")
+        @MainActor
+        func loadingSourceRecognition() {
+            let notes = [
+                "заметки про отчет", "notes about report", "Notizen Bericht", "notes rapport",
+                "note rapporto", "ملاحظات التقرير", "メモ レポート", "笔记 报告",
+            ]
+            for query in notes {
+                #expect(SpotlightViewModel.searchActivitySource(for: query) == .notes, "Input: \(query)")
+            }
+            let reminders = [
+                "напоминания на завтра", "reminders for tomorrow", "Erinnerungen morgen", "rappels demain",
+                "promemoria domani", "تذكيرات غدا", "明日のリマインダー", "明天的提醒",
+            ]
+            for query in reminders {
+                #expect(SpotlightViewModel.searchActivitySource(for: query) == .reminders, "Input: \(query)")
+            }
+            #expect(SpotlightViewModel.searchActivitySource(for: "квартальный отчет") == nil)
+        }
+
+        @Test("Notes search shows only a localized loading card")
+        @MainActor
+        func notesLoadingCard() {
+            let preferences = Preferences.shared
+            let previousApplications = preferences.spotlightApplicationsEnabled
+            let previousCommands = preferences.spotlightCommandsEnabled
+            preferences.spotlightApplicationsEnabled = false
+            preferences.spotlightCommandsEnabled = false
+            let viewModel = SpotlightViewModel()
+            defer {
+                viewModel.cancelCurrentAction()
+                viewModel.stop()
+                preferences.spotlightApplicationsEnabled = previousApplications
+                preferences.spotlightCommandsEnabled = previousCommands
+            }
+
+            viewModel.input = "заметки про отчет"
+            guard case .intent(let card) = viewModel.items.first else {
+                Issue.record("Expected a loading intent")
+                return
+            }
+            #expect(viewModel.items.count == 1)
+            #expect(card.isLoading)
+            #expect(card.title == localizedString("Searching in Notes"))
+            #expect(card.amount.isEmpty && card.result.isEmpty && card.detail.isEmpty)
+            #expect(!viewModel.showsActivity)
+        }
+
+        @Test("Background search waits for its delay and runs off the main thread")
+        @MainActor
+        func delayedBackgroundSearch() async throws {
+            let preferences = Preferences.shared
+            let previousApplications = preferences.spotlightApplicationsEnabled
+            let previousCommands = preferences.spotlightCommandsEnabled
+            preferences.spotlightApplicationsEnabled = false
+            preferences.spotlightCommandsEnabled = false
+            let source = PanelResultSource()
+            let coordinator = SpotlightSearchCoordinator(sources: [source], enabledSources: [.files])
             let viewModel = SpotlightViewModel(
-                coordinator: SpotlightSearchCoordinator(
-                    sources: [file, contact], enabledSources: [.files, .contacts]
-                ),
-                backgroundSearchDelay: .milliseconds(30)
+                coordinator: coordinator, backgroundSearchDelay: .milliseconds(30)
             )
-            defer { viewModel.stop() }
+            defer {
+                viewModel.stop()
+                preferences.spotlightApplicationsEnabled = previousApplications
+                preferences.spotlightCommandsEnabled = previousCommands
+            }
+
             viewModel.input = "report"
-            for _ in 0..<150 {
-                if viewModel.items.contains(where: { $0.id == "result:file:weak" }) { break }
+            #expect(source.calls.isEmpty)
+            for _ in 0..<100 {
+                if case .result? = viewModel.items.first { break }
                 try await Task.sleep(for: .milliseconds(20))
             }
-            if explicitSelection { viewModel.select(id: "result:file:weak") }
-            for _ in 0..<150 {
-                if viewModel.items.count == 2, !viewModel.isSearching { break }
-                try await Task.sleep(for: .milliseconds(20))
-            }
-            #expect(viewModel.items.first?.id == "result:contact:exact")
-            return viewModel.selectedID
+            #expect(source.calls == ["report"])
+            #expect(source.wasMainThread == false)
+            #expect(viewModel.items.first?.id == "result:file:report")
         }
 
-        #expect(try await run(explicitSelection: false) == "result:contact:exact")
-        #expect(try await run(explicitSelection: true) == "result:file:weak")
-    }
+        @Test("Fast application results merge with delayed source results")
+        @MainActor
+        func primaryResultsMergeWithBackgroundSearch() async throws {
+            let preferences = Preferences.shared
+            let previousApplications = preferences.spotlightApplicationsEnabled
+            let previousCommands = preferences.spotlightCommandsEnabled
+            preferences.spotlightApplicationsEnabled = true
+            preferences.spotlightCommandsEnabled = false
+            let application = SpotlightApplication(
+                url: URL(fileURLWithPath: "/Applications/Safari.app"), name: "Safari"
+            )
+            let source = PanelResultSource()
+            let coordinator = SpotlightSearchCoordinator(sources: [source], enabledSources: [.files])
+            let viewModel = SpotlightViewModel(
+                applicationIndex: SpotlightApplicationIndex(applications: [application]),
+                coordinator: coordinator, backgroundSearchDelay: .milliseconds(30)
+            )
+            defer {
+                viewModel.stop()
+                preferences.spotlightApplicationsEnabled = previousApplications
+                preferences.spotlightCommandsEnabled = previousCommands
+            }
 
-    @Test("Delayed results merge with current primary items without duplicates")
-    @MainActor
-    func delayedResultsMerge() {
-        let application = SpotlightApplication(
-            url: URL(fileURLWithPath: "/Applications/Safari.app"), name: "Safari"
-        )
-        let loading = SpotlightIntentCard(
-            id: "intent-search-all", intent: .fileSearch("report"), title: "Searching",
-            amount: "", result: "", detail: "", systemImage: "magnifyingglass", isLoading: true
-        )
-        let result = SpotlightResult(id: "report", kind: .file, title: "Report")
-        let merged = SpotlightViewModel.mergedSearchItems(
-            leadingItems: [], currentItems: [.intent(loading), .application(application)],
-            results: [result, result], query: "report"
-        )
-        #expect(merged.map(\.id) == ["result:file:report", "application:/Applications/Safari.app"])
+            viewModel.input = "Safari"
+            #expect(viewModel.items.contains { $0.id == "application:/Applications/Safari.app" })
+            for _ in 0..<150 {
+                if viewModel.items.contains(where: { $0.id == "result:file:report" }), !viewModel.isSearching { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            #expect(source.calls == ["Safari"])
+            #expect(viewModel.items.contains { $0.id == "result:file:report" })
+            #expect(!viewModel.isSearching)
+        }
 
-        let rekordbox = SpotlightApplication(
-            url: URL(fileURLWithPath: "/Applications/rekordbox.app"), name: "rekordbox"
-        )
-        let file = SpotlightResult(id: "file", kind: .file, title: "андрей rekord")
-        let event = SpotlightResult(id: "event", kind: .event, title: "посмотреть rekords")
-        let weighted = SpotlightViewModel.mergedSearchItems(
-            leadingItems: [.application(rekordbox)], currentItems: [], results: [event, file], query: "rekord"
-        )
-        #expect(weighted.map(\.id) == [
-            "application:/Applications/rekordbox.app", "result:file:file", "result:event:event",
-        ])
+        @Test("Reranking follows the first result until selection is explicit")
+        @MainActor
+        func rerankingSelection() async throws {
+            let preferences = Preferences.shared
+            let previousApplications = preferences.spotlightApplicationsEnabled
+            let previousCommands = preferences.spotlightCommandsEnabled
+            let previousWeb = preferences.spotlightWebSearchEnabled
+            preferences.spotlightApplicationsEnabled = false
+            preferences.spotlightCommandsEnabled = false
+            preferences.spotlightWebSearchEnabled = false
+            defer {
+                preferences.spotlightApplicationsEnabled = previousApplications
+                preferences.spotlightCommandsEnabled = previousCommands
+                preferences.spotlightWebSearchEnabled = previousWeb
+            }
 
-        let many = (0..<7).map { SpotlightResult(id: "\($0)", kind: .file, title: "Report \($0)") }
-        let unlimited = SpotlightViewModel.mergedSearchItems(
-            leadingItems: [], currentItems: [], results: many, query: "report"
-        )
-        #expect(unlimited.count == 7)
+            func run(explicitSelection: Bool) async throws -> String? {
+                let file = StagedResultSource(
+                    source: .files, delay: .milliseconds(20),
+                    result: SpotlightResult(id: "weak", kind: .file, title: "Other")
+                )
+                let contact = StagedResultSource(
+                    source: .contacts, delay: .milliseconds(100),
+                    result: SpotlightResult(id: "exact", kind: .contact, title: "report")
+                )
+                let viewModel = SpotlightViewModel(
+                    coordinator: SpotlightSearchCoordinator(
+                        sources: [file, contact], enabledSources: [.files, .contacts]
+                    ),
+                    backgroundSearchDelay: .milliseconds(30)
+                )
+                defer { viewModel.stop() }
+                viewModel.input = "report"
+                for _ in 0..<150 {
+                    if viewModel.items.contains(where: { $0.id == "result:file:weak" }) { break }
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+                if explicitSelection { viewModel.select(id: "result:file:weak") }
+                for _ in 0..<150 {
+                    if viewModel.items.count == 2, !viewModel.isSearching { break }
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+                #expect(viewModel.items.first?.id == "result:contact:exact")
+                return viewModel.selectedID
+            }
+
+            #expect(try await run(explicitSelection: false) == "result:contact:exact")
+            #expect(try await run(explicitSelection: true) == "result:file:weak")
+        }
+
+        @Test("Delayed results merge with current primary items without duplicates")
+        @MainActor
+        func delayedResultsMerge() {
+            let application = SpotlightApplication(
+                url: URL(fileURLWithPath: "/Applications/Safari.app"), name: "Safari"
+            )
+            let loading = SpotlightIntentCard(
+                id: "intent-search-all", intent: .fileSearch("report"), title: "Searching",
+                amount: "", result: "", detail: "", systemImage: "magnifyingglass", isLoading: true
+            )
+            let result = SpotlightResult(id: "report", kind: .file, title: "Report")
+            let merged = SpotlightViewModel.mergedSearchItems(
+                leadingItems: [], currentItems: [.intent(loading), .application(application)],
+                results: [result, result], query: "report"
+            )
+            #expect(merged.map(\.id) == ["result:file:report", "application:/Applications/Safari.app"])
+
+            let rekordbox = SpotlightApplication(
+                url: URL(fileURLWithPath: "/Applications/rekordbox.app"), name: "rekordbox"
+            )
+            let file = SpotlightResult(id: "file", kind: .file, title: "андрей rekord")
+            let event = SpotlightResult(id: "event", kind: .event, title: "посмотреть rekords")
+            let weighted = SpotlightViewModel.mergedSearchItems(
+                leadingItems: [.application(rekordbox)], currentItems: [], results: [event, file], query: "rekord"
+            )
+            #expect(weighted.map(\.id) == [
+                "application:/Applications/rekordbox.app", "result:file:file", "result:event:event",
+            ])
+
+            let many = (0..<7).map { SpotlightResult(id: "\($0)", kind: .file, title: "Report \($0)") }
+            let unlimited = SpotlightViewModel.mergedSearchItems(
+                leadingItems: [], currentItems: [], results: many, query: "report"
+            )
+            #expect(unlimited.count == 7)
+        }
     }
 }
 
