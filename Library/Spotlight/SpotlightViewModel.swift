@@ -78,6 +78,7 @@ final class SpotlightViewModel {
     @ObservationIgnored private var rateTask: Task<Void, Never>?
     @ObservationIgnored private var weatherTask: Task<Void, Never>?
     @ObservationIgnored private var webTask: Task<Void, Never>?
+    @ObservationIgnored private var personalTask: Task<Void, Never>?
     @ObservationIgnored private var feedbackTask: Task<Void, Never>?
     @ObservationIgnored private var actionTask: Task<Void, Never>?
     @ObservationIgnored private var generation: UInt64 = 0
@@ -104,6 +105,7 @@ final class SpotlightViewModel {
         rateTask?.cancel()
         weatherTask?.cancel()
         webTask?.cancel()
+        personalTask?.cancel()
         feedbackTask?.cancel()
         commandProcess?.terminate()
     }
@@ -134,12 +136,14 @@ final class SpotlightViewModel {
         rateTask?.cancel()
         weatherTask?.cancel()
         webTask?.cancel()
+        personalTask?.cancel()
         feedbackTask?.cancel()
         actionTask?.cancel()
         searchTask = nil
         rateTask = nil
         weatherTask = nil
         webTask = nil
+        personalTask = nil
         feedbackTask = nil
         actionTask = nil
         actionInFlight = false
@@ -176,6 +180,7 @@ final class SpotlightViewModel {
         rateTask?.cancel()
         weatherTask?.cancel()
         webTask?.cancel()
+        personalTask?.cancel()
         rateTask = nil
         generation &+= 1
         isSearching = false
@@ -237,6 +242,7 @@ final class SpotlightViewModel {
         rateTask?.cancel()
         weatherTask?.cancel()
         webTask?.cancel()
+        personalTask?.cancel()
         rateTask = nil
         feedbackTask?.cancel()
         feedbackTask = nil
@@ -264,8 +270,13 @@ final class SpotlightViewModel {
 
         let features = interpreterFeatures()
         let intent = SpotlightInterpreter.interpret(query, features: features)
-            startModelInput(query: query, localIntent: intent)
-            return
+        let webFallback: String?
+        if features.webSearch,
+            case .webSearch(let webQuery)? = SpotlightInterpreter.webSearchRequest(query)
+        {
+            webFallback = webQuery
+        } else {
+            webFallback = nil
         }
 
         if let intent {
@@ -301,7 +312,7 @@ final class SpotlightViewModel {
             }
             leading.append(contentsOf: matches.map { .application($0) })
         }
-        startSearch(query: query, leadingItems: leading)
+        startSearch(query: query, leadingItems: leading, webFallback: webFallback)
     }
 
     private func interpreterFeatures() -> SpotlightInterpreter.Features {
@@ -314,6 +325,8 @@ final class SpotlightViewModel {
         features.webSearch = preferences.spotlightWebSearchEnabled
         features.files = preferences.spotlightFilesEnabled
         features.actions = preferences.spotlightActionsEnabled
+        features.mail = preferences.spotlightMailEnabled
+        features.calendar = preferences.spotlightCalendarEnabled
         return features
     }
 
@@ -356,7 +369,7 @@ final class SpotlightViewModel {
             .replacingOccurrences(of: "ё", with: "е").lowercased()
     }
 
-    private func startSearch(query: String, leadingItems: [SpotlightPanelItem]) {
+    private func startSearch(query: String, leadingItems: [SpotlightPanelItem], webFallback: String? = nil) {
         updateItems(leadingItems)
         isSearching = true
         let token = generation
@@ -367,15 +380,14 @@ final class SpotlightViewModel {
                 return
             }
             guard let self, !Task.isCancelled, self.generation == token else { return }
-            await self.performSearch(query: query, leadingItems: leadingItems)
+            await self.performSearch(query: query, leadingItems: leadingItems, webFallback: webFallback)
         }
     }
 
 
-    private func performSearch(query: String, leadingItems: [SpotlightPanelItem]) async {
+    private func performSearch(query: String, leadingItems: [SpotlightPanelItem], webFallback: String? = nil) async {
         let batch = await coordinator.search(query: query)
         guard !Task.isCancelled, commandRun == nil else { return }
-        isSearching = false
         searchErrors = batch.errors
         var seen = Set<String>()
         var results: [SpotlightPanelItem] = []
@@ -383,7 +395,13 @@ final class SpotlightViewModel {
             let item = SpotlightPanelItem.result(result)
             if seen.insert(item.id).inserted { results.append(item) }
         }
-        updateItems(leadingItems + results)
+        let combined = leadingItems + results
+        if combined.isEmpty, batch.errors.isEmpty, let webFallback {
+            startWebSearch(webFallback)
+            return
+        }
+        isSearching = false
+        updateItems(combined)
     }
 
     // Local intents
@@ -427,6 +445,16 @@ final class SpotlightViewModel {
                 id: "intent-weather", intent: intent, title: localizedString("Weather"),
                 amount: location ?? localizedString("Current location"), result: "…",
                 detail: day, systemImage: "cloud.sun")
+        case .mailSearch(let query, let date, _):
+            let label = !query.isEmpty ? query : date?.formatted(date: .abbreviated, time: .omitted) ?? localizedString("Mail")
+            return SpotlightIntentCard(
+                id: "intent-mail-search", intent: intent, title: localizedString("Mail"),
+                amount: label, result: "…", detail: "", systemImage: "envelope")
+        case .calendarSearch(let query, let date, _):
+            let label = !query.isEmpty ? query : date?.formatted(date: .abbreviated, time: .omitted) ?? localizedString("Calendar")
+            return SpotlightIntentCard(
+                id: "intent-calendar-search", intent: intent, title: localizedString("Calendar"),
+                amount: label, result: "…", detail: "", systemImage: "calendar")
         case .webSearch(let query):
             return SpotlightIntentCard(
                 id: "intent-web-search", intent: intent, title: localizedString("Web search"),
@@ -511,6 +539,9 @@ final class SpotlightViewModel {
         case .weather(let location, let date):
             startWeather(cardID: cardID, location: location, date: date)
             return true
+        case .mailSearch, .calendarSearch:
+            startPersonalSearch(intent)
+            return true
         case .webSearch(let query):
             startWebSearch(query)
             return true
@@ -555,8 +586,62 @@ final class SpotlightViewModel {
         }
     }
 
+    private func startPersonalSearch(_ intent: SpotlightIntent) {
+        isSearching = true
+        let token = generation
+        let originalQuery = input
+        let title: String
+        switch intent {
+        case .mailSearch: title = localizedString("Mail")
+        case .calendarSearch: title = localizedString("Calendar")
+        default: title = ""
+        }
+        personalTask = Task { [weak self] in
+            do {
+                let results: [SpotlightResult]
+                let countOnly: Bool
+                switch intent {
+                case .mailSearch(let query, let date, let count):
+                    results = try await SpotlightMailSource().search(query: query, limit: 10_000, date: date)
+                    countOnly = count
+                case .calendarSearch(let query, let date, let count):
+                    results = try await SpotlightCalendarSource().search(query: query, limit: 10_000, date: date)
+                    countOnly = count
+                default:
+                    return
+                }
+                guard let self, !Task.isCancelled, self.generation == token else { return }
+                if countOnly {
+                    guard var card = self.makeIntentCard(for: intent) else { return }
+                    card.result = results.count.formatted()
+                    card.copyValue = card.result
+                    self.updateItems([.intent(card)])
+                } else if results.isEmpty, self.preferences.spotlightWebSearchEnabled,
+                    case .webSearch(let webQuery)? = SpotlightInterpreter.webSearchRequest(originalQuery)
+                {
+                    self.startWebSearch(webQuery)
+                    return
+                } else {
+                    self.updateItems(results.map { .result($0) })
+                }
+                self.isSearching = false
+                self.personalTask = nil
+            } catch {
+                guard let self, !Task.isCancelled, self.generation == token else { return }
+                self.isSearching = false
+                self.personalTask = nil
+                self.updateItems([])
+                self.statusIsError = true
+                self.statusMessage = error.localizedDescription
+                NotificationService.shared.send(title: title, body: error.localizedDescription)
+            }
+        }
+    }
+
     private func startWebSearch(_ query: String) {
         isSearching = true
+        statusMessage = nil
+        statusIsError = false
         let token = generation
         webTask = Task { [weak self] in
             do {
@@ -726,6 +811,8 @@ final class SpotlightViewModel {
         case .worldClock, .dateAnswer:
             if let copyValue = card.copyValue { copyText(copyValue, cardID: card.id) }
         case .weather:
+            if let copyValue = card.copyValue { copyText(copyValue, cardID: card.id) }
+        case .mailSearch, .calendarSearch:
             if let copyValue = card.copyValue { copyText(copyValue, cardID: card.id) }
         case .webSearch:
             break
@@ -922,6 +1009,7 @@ final class SpotlightViewModel {
         rateTask?.cancel()
         weatherTask?.cancel()
         webTask?.cancel()
+        personalTask?.cancel()
         feedbackTask?.cancel()
         actionTask?.cancel()
         if commandRun?.isRunning == true { commandProcess?.terminate() }
@@ -944,6 +1032,7 @@ final class SpotlightViewModel {
         rateTask?.cancel()
         weatherTask?.cancel()
         webTask?.cancel()
+        personalTask?.cancel()
         generation &+= 1
         isSearching = false
         if commandRun?.isRunning == true {

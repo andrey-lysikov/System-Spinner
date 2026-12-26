@@ -40,4 +40,5 @@ struct SpotlightMenuTests {
         #expect(!preferences.usesCustomSpotlight)
         #expect(item.state == .off)
     }
+
 }

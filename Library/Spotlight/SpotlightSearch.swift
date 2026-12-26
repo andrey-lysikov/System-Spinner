@@ -308,8 +308,9 @@ enum SpotlightPersonalActions {
         let html = SpotlightNotesSource.noteBodyHTML(title: cleanTitle, text: text)
         let body = """
             const N = Application('Notes');
-            const folder = N.defaultAccount.defaultFolder;
-            if (!folder) throw new Error('no default folder');
+            const account = N.defaultAccount || N.accounts[0];
+            const folder = account ? (account.defaultFolder || account.folders[0]) : null;
+            if (!folder) throw new Error('no available notes folder');
             folder.notes.push(N.Note({ body: \(SpotlightJXA.literal(html)) }));
             return 'OK';
             """
@@ -392,7 +393,9 @@ enum SpotlightPersonalActions {
             throw SpotlightSearchError.permissionDenied(.reminders)
         }
         let store = SpotlightEventKit.store
-        guard let target = store.defaultCalendarForNewReminders() else {
+        guard let target = reminderCalendar(
+            default: store.defaultCalendarForNewReminders(), calendars: store.calendars(for: .reminder)
+        ) else {
             throw SpotlightOperationError(message: localizedString("No reminders list is available for new reminders."))
         }
 
@@ -414,5 +417,10 @@ enum SpotlightPersonalActions {
             )
         }
         return String(format: localizedString("Added reminder “%@”."), cleanTitle)
+    }
+
+    static func reminderCalendar(default defaultCalendar: EKCalendar?, calendars: [EKCalendar]) -> EKCalendar? {
+        if let defaultCalendar, defaultCalendar.allowsContentModifications { return defaultCalendar }
+        return calendars.first(where: { $0.allowsContentModifications })
     }
 }

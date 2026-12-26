@@ -222,6 +222,9 @@ struct SpotlightSourcesTests {
         for key in ["kMDItemAuthors", "kMDItemTitle", "kMDItemTextContent", ".emlx"] {
             #expect(mailPredicate.predicateFormat.contains(key))
         }
+        let datedMail = SpotlightMailSource.predicate(for: "", date: Date())
+        #expect(datedMail.predicateFormat.contains("kMDItemContentCreationDate"))
+        #expect(!datedMail.predicateFormat.contains("kMDItemAuthors"))
 
         let home = NSHomeDirectory()
         let filePath = home + "/Documents/report.pdf"
@@ -400,5 +403,14 @@ struct SpotlightSourcesTests {
     func reminderCallbackIsolation() async throws {
         guard SpotlightEventKit.hasFullAccess(.reminder) else { return }
         _ = try await SpotlightRemindersSource().search(query: "test", limit: 1)
+    }
+
+    @Test("New reminders fall back to the first writable list")
+    func reminderCalendarFallback() {
+        let store = EKEventStore()
+        let writable = EKCalendar(for: .reminder, eventStore: store)
+        #expect(SpotlightPersonalActions.reminderCalendar(default: nil, calendars: [writable]) === writable)
+        #expect(SpotlightPersonalActions.reminderCalendar(default: writable, calendars: []) === writable)
+        #expect(SpotlightPersonalActions.reminderCalendar(default: nil, calendars: []) == nil)
     }
 }

@@ -10,10 +10,14 @@ final class SpotlightMailSource: SpotlightSearchSource {
     init() {}
 
     func search(query: String, limit: Int) async throws -> [SpotlightResult] {
+        try await search(query: query, limit: limit, date: nil)
+    }
+
+    func search(query: String, limit: Int, date: Date?) async throws -> [SpotlightResult] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, limit > 0 else { return [] }
+        guard !trimmed.isEmpty || date != nil, limit > 0 else { return [] }
         let records = try await SpotlightMetadataQueryRunner.run(
-            predicate: Self.predicate(for: trimmed),
+            predicate: Self.predicate(for: trimmed, date: date),
             scopes: [NSMetadataQueryUserHomeScope, NSMetadataQueryLocalComputerScope],
             timeout: 8,
             maxResults: max(100, limit * 8)
@@ -22,11 +26,21 @@ final class SpotlightMailSource: SpotlightSearchSource {
         return Array(SpotlightRelevance.rank(mapped, query: trimmed).prefix(limit))
     }
 
-    static func predicate(for query: String) -> NSPredicate {
-        NSPredicate(
-            format: "kMDItemFSName CONTAINS[cd] %@ AND ((kMDItemAuthors CONTAINS[cd] %@) OR (kMDItemTitle CONTAINS[cd] %@) OR (kMDItemTextContent CONTAINS[cd] %@))",
-            ".emlx", query, query, query
-        )
+    static func predicate(for query: String, date: Date? = nil) -> NSPredicate {
+        var predicates = [NSPredicate(format: "kMDItemFSName ENDSWITH[cd] %@", ".emlx")]
+        if !query.isEmpty {
+            predicates.append(NSPredicate(
+                format: "(kMDItemAuthors CONTAINS[cd] %@) OR (kMDItemTitle CONTAINS[cd] %@) OR (kMDItemTextContent CONTAINS[cd] %@)",
+                query, query, query
+            ))
+        }
+        if let date {
+            let calendar = Calendar.current
+            let start = calendar.startOfDay(for: date)
+            let end = calendar.date(byAdding: .day, value: 1, to: start)!
+            predicates.append(NSPredicate(format: "kMDItemContentCreationDate >= %@ AND kMDItemContentCreationDate < %@", start as NSDate, end as NSDate))
+        }
+        return NSCompoundPredicate(andPredicateWithSubpredicates: predicates)
     }
 
     static func makeResult(from record: SpotlightMetadataRecord) -> SpotlightResult? {

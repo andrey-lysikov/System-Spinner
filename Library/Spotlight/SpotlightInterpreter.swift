@@ -19,6 +19,8 @@ struct SpotlightInterpreter {
         var files = true
         var actions = true
         var targetCurrency = "RUB"
+        var mail = true
+        var calendar = true
 
         init(
             applications: Bool = true,
@@ -29,7 +31,9 @@ struct SpotlightInterpreter {
             webSearch: Bool = true,
             files: Bool = true,
             actions: Bool = true,
-            targetCurrency: String = "RUB"
+            targetCurrency: String = "RUB",
+            mail: Bool = true,
+            calendar: Bool = true
         ) {
             self.applications = applications
             self.calculator = calculator
@@ -40,6 +44,8 @@ struct SpotlightInterpreter {
             self.files = files
             self.actions = actions
             self.targetCurrency = targetCurrency
+            self.mail = mail
+            self.calendar = calendar
         }
     }
 
@@ -55,8 +61,14 @@ struct SpotlightInterpreter {
         if features.converters, let request = unitConversion(text) { return request }
         if features.converters, let request = conversion(text, target: features.targetCurrency) { return request }
         if features.time, let request = timeRequest(text) { return request }
+        if let request = personalQueryRequest(text) {
+            switch request {
+            case .mailSearch where features.mail: return request
+            case .calendarSearch where features.calendar: return request
+            default: break
+            }
+        }
         if features.weather, let request = weatherRequest(text) { return request }
-        if features.webSearch, let request = webSearchRequest(text) { return request }
         if features.files, let request = fileRequest(text) { return request }
         if features.actions, let request = actionRequest(text) { return request }
         if features.calculator {
@@ -375,6 +387,90 @@ struct SpotlightInterpreter {
         return .weather(location: location.isEmpty ? nil : location, date: date)
     }
 
+    static func personalQueryRequest(_ text: String, now: Date = Date()) -> SpotlightIntent? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = trimmed.lowercased()
+        let actionPrefixes = [
+            "напомни", "напомнить", "создай", "создать", "добавь", "добавить", "сделай", "сделать", "запланируй",
+            "remind ", "create ", "add ", "schedule ",
+        ]
+        guard !actionPrefixes.contains(where: { lower.hasPrefix($0) }) else { return nil }
+        let mailMarkers = [
+            "письм", "писем", "сообщени", "почт", "e-mail", "email", "mail", "message",
+            "nachricht", "e-mail", "post", "courriels", "courriel", "courrier", "lettre", "posta", "messagg", "letter",
+            "بريد", "رسالة", "رسائل", "メール", "メッセージ", "手紙", "邮件", "郵件", "电邮", "電郵", "信箱", "消息",
+        ]
+        let calendarMarkers = [
+            "встреч", "мероприяти", "событ", "календар", "meeting", "event", "calendar",
+            "termin", "kalender", "besprechung", "ereignis", "rendez-vous", "événement", "evenement", "calendrier", "réunion", "reunion",
+            "appuntament", "event", "calendario", "riunione", "موعد", "اجتماع", "حدث", "تقويم",
+            "予定", "会議", "イベント", "カレンダー", "会议", "會議", "约会", "約會", "日程", "事件", "日历", "日曆",
+        ]
+        let isMail = mailMarkers.contains(where: { lower.contains($0) })
+        let isCalendar = calendarMarkers.contains(where: { lower.contains($0) })
+        guard isMail || isCalendar else { return nil }
+        let questionPrefixes = [
+            "сколько ", "какие ", "какая ", "какой ", "когда ", "где ", "есть ", "покажи ", "найди ", "найти ",
+            "what ", "when ", "where ", "how many ", "how much ", "show ", "find ", "list ", "are there ",
+            "wie viele ", "wie viel ", "wer ", "was ", "wann ", "wo ", "warum ", "welche ", "welcher ", "welches ",
+            "combien ", "qui ", "quoi ", "quand ", "où ", "pourquoi ", "comment ", "quelle ", "quelles ", "quel ", "quels ",
+            "quanti ", "quante ", "quanto ", "quanta ", "chi ", "cosa ", "quando ", "dove ", "perché ", "come ", "quali ", "quale ",
+            "كم ", "من ", "ماذا ", "متى ", "أين ", "لماذا ", "كيف ", "أي ",
+            "誰", "何件", "何人", "何個", "何", "いつ", "どこ", "なぜ", "どう", "どの", "どれくらい", "どのくらい",
+            "多少", "什么时候", "何时", "谁", "誰", "什么", "什麼", "哪里", "哪裡", "为什么", "為什麼", "如何", "怎么", "怎麼", "哪个", "哪個",
+        ]
+        let countMarkers = [
+            "сколько ", "how many ", "how much ", "wie viele ", "wie viel ", "combien ",
+            "quanti ", "quante ", "quanto ", "quanta ", "كم ", "何件", "何人", "何個", "どれくらい", "どのくらい", "多少", "几个", "幾個",
+        ]
+        let countOnly = countMarkers.contains(where: { lower.contains($0) })
+        let dayAfterMarkers = ["послезавтра", "day after tomorrow", "übermorgen", "après-demain", "dopodomani", "بعد غد", "明後日", "后天", "後天"]
+        let tomorrowMarkers = ["завтра", "tomorrow", "morgen", "demain", "domani", "غدا", "غداً", "明日", "明天"]
+        let todayMarkers = ["сегодня", "today", "heute", "aujourd'hui", "aujourd’hui", "oggi", "اليوم", "今日", "今天"]
+        let date: Date?
+        if dayAfterMarkers.contains(where: { lower.contains($0) }) {
+            date = Calendar.current.date(byAdding: .day, value: 2, to: now)
+        } else if tomorrowMarkers.contains(where: { lower.contains($0) }) {
+            date = Calendar.current.date(byAdding: .day, value: 1, to: now)
+        } else if todayMarkers.contains(where: { lower.contains($0) }) {
+            date = now
+        } else {
+            date = nil
+        }
+        let domainMarkers = isMail ? mailMarkers : calendarMarkers
+        var query = trimmed
+        for prefix in questionPrefixes.sorted(by: { $0.count > $1.count }) where query.lowercased().hasPrefix(prefix) {
+            query = String(query.dropFirst(prefix.count))
+            break
+        }
+        for marker in (dayAfterMarkers + tomorrowMarkers + todayMarkers).sorted(by: { $0.count > $1.count }) {
+            query = query.replacingOccurrences(of: marker, with: " ", options: .caseInsensitive)
+        }
+        for marker in domainMarkers.sorted(by: { $0.count > $1.count }) {
+            query = query.replacingOccurrences(of: marker, with: " ", options: .caseInsensitive)
+        }
+        query = SpotlightFormatting.collapseWhitespace(query)
+        let connectors: Set<String> = [
+            "у", "меня", "мне", "мои", "моих", "в", "во", "на", "по", "с", "со", "от", "до", "для", "о", "об",
+            "а", "и", "ы", "е", "я",
+            "my", "me", "in", "on", "at", "from", "for", "about", "to", "of",
+            "an", "am", "um", "von", "für", "über", "zu", "bei", "mein", "meine", "meinen", "mir",
+            "dans", "le", "la", "les", "de", "du", "des", "à", "au", "aux", "pour", "avec", "par", "mon", "ma", "mes", "moi",
+            "il", "lo", "i", "gli", "di", "del", "della", "dei", "al", "alla", "con", "da", "mio", "mia", "mi",
+            "في", "من", "عن", "إلى", "الى", "مع", "لي",
+        ]
+        var words = query.split(separator: " ").map(String.init)
+        while let first = words.first, connectors.contains(first.lowercased()) { words.removeFirst() }
+        while let last = words.last, connectors.contains(last.lowercased()) { words.removeLast() }
+        query = words.joined(separator: " ").trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "?")))
+        let filterMarkers = ["от ", "from ", "von ", "de ", "da ", "来自", "來自", "から"]
+        if countOnly, !filterMarkers.contains(where: { lower.contains($0) }) { query = "" }
+        if isMail {
+            return .mailSearch(query: query, date: date, countOnly: countOnly)
+        }
+        return .calendarSearch(query: query, date: date, countOnly: countOnly)
+    }
+
     static func webSearchRequest(_ text: String) -> SpotlightIntent? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 3 else { return nil }
@@ -382,8 +478,13 @@ struct SpotlightInterpreter {
         let prefixes = [
             "сколько ", "кто ", "что ", "когда ", "где ", "почему ", "как ", "какой ", "какая ", "какие ",
             "чей ", "чья ", "чьи ", "во сколько ", "what ", "who ", "how ", "when ", "where ", "why ", "which ",
+            "wie ", "wer ", "was ", "wann ", "wo ", "warum ", "welche ", "welcher ", "welches ",
+            "combien ", "qui ", "quoi ", "quand ", "où ", "pourquoi ", "comment ", "quel ", "quelle ", "quels ", "quelles ",
+            "quanti ", "quante ", "quanto ", "quanta ", "chi ", "cosa ", "quando ", "dove ", "perché ", "come ", "quale ", "quali ",
+            "كم ", "من ", "ماذا ", "متى ", "أين ", "لماذا ", "كيف ", "أي ",
+            "誰", "何", "いつ", "どこ", "なぜ", "どう", "どの", "多少", "什么时候", "何时", "谁", "誰", "什么", "什麼", "哪里", "哪裡", "为什么", "為什麼", "如何", "怎么", "怎麼", "哪个", "哪個",
         ]
-        guard trimmed.hasSuffix("?") || prefixes.contains(where: { lower.hasPrefix($0) }) else { return nil }
+        guard trimmed.hasSuffix("?") || trimmed.hasSuffix("？") || prefixes.contains(where: { lower.hasPrefix($0) }) else { return nil }
         return .webSearch(trimmed)
     }
 

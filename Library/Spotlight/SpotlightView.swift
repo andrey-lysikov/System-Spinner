@@ -480,7 +480,7 @@ private struct SpotlightItemRow: View {
             switch card.intent {
             case .note, .event, .calendarEvent, .reminder: return localizedString("Enter to create")
             case .timer: return localizedString("Enter to start")
-            case .webSearch: return ""
+            case .mailSearch, .calendarSearch, .webSearch: return ""
             case .systemCommand: return localizedString("Enter to run")
             default: return localizedString("Enter to open")
             }

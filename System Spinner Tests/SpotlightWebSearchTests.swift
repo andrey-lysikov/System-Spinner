@@ -14,6 +14,35 @@ struct SpotlightWebSearchTests {
         #expect(SpotlightInterpreter.webSearchRequest("How many children does Stallone have?") != nil)
         #expect(SpotlightInterpreter.webSearchRequest("пять баксов") == nil)
         #expect(SpotlightInterpreter.webSearchRequest("погода") == nil)
+
+        let now = Date()
+        guard case .mailSearch(let mailQuery, let mailDate, let countMail)? = SpotlightInterpreter.personalQueryRequest(
+            "Сколько сегодня писем в почте", now: now
+        ) else {
+            Issue.record("Expected a mail count")
+            return
+        }
+        #expect(mailQuery.isEmpty)
+        #expect(mailDate.map { Calendar.current.isDateInToday($0) } == true)
+        #expect(countMail)
+
+        guard case .calendarSearch(let calendarQuery, let calendarDate, let countEvents)? = SpotlightInterpreter.personalQueryRequest(
+            "Какие встречи завтра", now: now
+        ) else {
+            Issue.record("Expected a calendar search")
+            return
+        }
+        #expect(calendarQuery.isEmpty)
+        #expect(calendarDate != nil)
+        #expect(!countEvents)
+
+        guard case .calendarSearch(let person, _, _)? = SpotlightInterpreter.personalQueryRequest(
+            "Когда встреча с Марией", now: now
+        ) else {
+            Issue.record("Expected a calendar search by person")
+            return
+        }
+        #expect(person == "Марией")
     }
 
     @Test("Google redirect links and HTML entities are decoded")

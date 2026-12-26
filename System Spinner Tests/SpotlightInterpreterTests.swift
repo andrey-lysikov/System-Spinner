@@ -221,6 +221,8 @@ struct SpotlightClassicInterpreterTests {
         features.calculator = false
         features.applications = false
         features.actions = false
+        features.mail = false
+        features.calendar = false
         features.converters = false
         features.time = false
         features.weather = false
@@ -231,6 +233,7 @@ struct SpotlightClassicInterpreterTests {
         #expect(SpotlightInterpreter.interpret("1 kg in g", features: features) == nil)
         #expect(SpotlightInterpreter.interpret("время в токио", features: features) == nil)
         #expect(SpotlightInterpreter.interpret("погода в Москве", features: features) == nil)
+        #expect(SpotlightInterpreter.interpret("Сколько сегодня писем в почте", features: features) == nil)
         #expect(SpotlightInterpreter.interpret("Сколько у Сталлоне детей", features: features) == nil)
         #expect(SpotlightInterpreter.interpret("найти отчёт", features: features) == nil)
         #expect(SpotlightInterpreter.interpret("сделай заметку: купить хлеб", features: features) == nil)

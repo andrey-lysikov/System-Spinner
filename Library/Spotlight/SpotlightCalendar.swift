@@ -176,8 +176,12 @@ final class SpotlightCalendarSource: SpotlightSearchSource {
     init() {}
 
     func search(query: String, limit: Int) async throws -> [SpotlightResult] {
+        try await search(query: query, limit: limit, date: nil)
+    }
+
+    func search(query: String, limit: Int, date: Date?) async throws -> [SpotlightResult] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, limit > 0 else { return [] }
+        guard !trimmed.isEmpty || date != nil, limit > 0 else { return [] }
         guard await SpotlightEventKit.ensureAccess(.event) else {
             throw SpotlightSearchError.permissionDenied(.calendar)
         }
@@ -185,24 +189,33 @@ final class SpotlightCalendarSource: SpotlightSearchSource {
 
         let now = Date()
         let calendar = Calendar.current
-        let start = calendar.date(byAdding: .year, value: -1, to: now) ?? now.addingTimeInterval(-31_536_000)
-        let end = calendar.date(byAdding: .year, value: 2, to: now) ?? now.addingTimeInterval(63_072_000)
+        let start: Date
+        let end: Date
+        if let date {
+            start = calendar.startOfDay(for: date)
+            end = calendar.date(byAdding: .day, value: 1, to: start)!
+        } else {
+            start = calendar.date(byAdding: .year, value: -1, to: now) ?? now.addingTimeInterval(-31_536_000)
+            end = calendar.date(byAdding: .year, value: 2, to: now) ?? now.addingTimeInterval(63_072_000)
+        }
         let store = SpotlightEventKit.store
         let events = store.events(matching: store.predicateForEvents(withStart: start, end: end, calendars: nil))
 
+        let reference = date ?? now
         let snapshots = events.compactMap { event -> SpotlightEventSnapshot? in
+            if let date, !calendar.isDate(event.startDate, inSameDayAs: date) { return nil }
             let score = SpotlightRelevance.score(
                 title: event.title ?? "", subtitle: event.location ?? "", detail: event.notes ?? "", query: trimmed
             )
-            return score > 0 ? SpotlightEventSnapshot(event: event) : nil
+            return trimmed.isEmpty || score > 0 ? SpotlightEventSnapshot(event: event) : nil
         }
-        let matched = Self.deduplicate(snapshots, now: now).map { snapshot in
+        let matched = Self.deduplicate(snapshots, now: reference).map { snapshot in
             (
                 snapshot: snapshot,
                 score: SpotlightRelevance.score(
                     title: snapshot.title, subtitle: snapshot.location, detail: snapshot.notes, query: trimmed
                 ),
-                proximity: abs(snapshot.start.timeIntervalSince(now))
+                proximity: abs(snapshot.start.timeIntervalSince(reference))
             )
         }
 
