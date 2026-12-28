@@ -110,6 +110,7 @@ final class SpotlightViewModel {
     @ObservationIgnored private var commandSanitizer = SpotlightOutputSanitizer()
     @ObservationIgnored private var isStarted = false
     @ObservationIgnored private var sessionResetTask: Task<Void, Never>?
+    @ObservationIgnored private var clearsSessionOnHide = false
 
     init(
         applicationIndex: SpotlightApplicationIndex = SpotlightApplicationIndex(),
@@ -188,6 +189,7 @@ final class SpotlightViewModel {
         actionTask = nil
         actionInFlight = false
         instantActionLocked = false
+        clearsSessionOnHide = false
         generation &+= 1
         commandProcess?.terminate()
         commandProcess = nil
@@ -202,6 +204,7 @@ final class SpotlightViewModel {
     }
 
     func panelDidShow() {
+        clearsSessionOnHide = false
         sessionResetTask?.cancel()
         sessionResetTask = nil
         start()
@@ -236,7 +239,14 @@ final class SpotlightViewModel {
             commandRun = nil
             commandProcess = nil
         }
-        scheduleSessionReset(after: sessionResetDelay)
+        if clearsSessionOnHide {
+            clearsSessionOnHide = false
+            sessionResetTask?.cancel()
+            sessionResetTask = nil
+            resetSession()
+        } else {
+            scheduleSessionReset(after: sessionResetDelay)
+        }
     }
 
     private func scheduleSessionReset(after delay: Duration) {
@@ -1136,6 +1146,7 @@ final class SpotlightViewModel {
 
     private func launchApplication(_ app: SpotlightApplication) {
         actionInFlight = true
+        clearsSessionOnHide = true
         onRequestHide?(false)
         let completion: @MainActor @Sendable (Bool) -> Void = { [weak self] success in
             guard let self else { return }
@@ -1156,12 +1167,14 @@ final class SpotlightViewModel {
     private func openResult(_ result: SpotlightResult, revealInFinder: Bool) {
         if revealInFinder, result.kind == .file, let fileURL = result.url {
             NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+            clearsSessionOnHide = true
             onRequestHide?(false)
             return
         }
         if result.kind == .message, Int(result.id) != nil {
             actionInFlight = true
             input = ""
+            clearsSessionOnHide = true
             onRequestHide?(false)
             let openMessage = mailOpenHandler
             Task { [weak self] in
@@ -1191,6 +1204,7 @@ final class SpotlightViewModel {
                     guard let self, !Task.isCancelled else { return }
                     if shown {
                         self.input = ""
+                        self.clearsSessionOnHide = true
                         self.onRequestHide?(false)
                     } else {
                         self.statusIsError = true
@@ -1213,6 +1227,7 @@ final class SpotlightViewModel {
         lockInstantAction()
         if NSWorkspace.shared.open(target) {
             input = ""
+            clearsSessionOnHide = true
             onRequestHide?(false)
         } else {
             statusIsError = true
@@ -1268,17 +1283,24 @@ final class SpotlightViewModel {
                 return
             }
             lockInstantAction()
-            if NSWorkspace.shared.open(url) { onRequestHide?(false) }
+            if NSWorkspace.shared.open(url) {
+                clearsSessionOnHide = true
+                onRequestHide?(false)
+            }
         case .openSystemSettings(let target):
             let url = URL(string: target).flatMap { $0.scheme != nil ? $0 : nil }
                 ?? URL(string: "x-apple.systempreferences:")
             if let url {
                 lockInstantAction()
-                if NSWorkspace.shared.open(url) { onRequestHide?(false) }
+                if NSWorkspace.shared.open(url) {
+                    clearsSessionOnHide = true
+                    onRequestHide?(false)
+                }
             }
         case .systemCommand(let command):
             lockInstantAction()
             runSystemCommand(command)
+            clearsSessionOnHide = true
             onRequestHide?(false)
         case .fileSearch(let query):
             startSearch(query: query, leadingItems: [])
@@ -1326,6 +1348,7 @@ final class SpotlightViewModel {
                 guard !Task.isCancelled else { return }
                 self.input = ""
                 NotificationService.shared.send(title: localizedString("Added"), body: confirmation)
+                self.clearsSessionOnHide = true
                 self.onRequestHide?(true)
             } catch {
                 guard !Task.isCancelled else { return }
@@ -1476,6 +1499,7 @@ final class SpotlightViewModel {
             do {
                 try await SpotlightTerminalLauncher.launch(command)
                 self.input = ""
+                self.clearsSessionOnHide = true
                 self.onRequestHide?(false)
             } catch {
                 guard !Task.isCancelled else { return }
