@@ -679,6 +679,50 @@ struct SpotlightPanelSharedStateTests {
         #expect(viewModel.copiedCardID == resultCard.id)
         #expect(NSPasteboard.general.string(forType: .string) == resultCard.copyValue)
     }
+
+    @Test("Hidden panel resets the session after the delay and reopening cancels the timer")
+    @MainActor
+    func sessionResetAfterHide() async throws {
+        let preferences = Preferences.shared
+        let previousApplications = preferences.spotlightApplicationsEnabled
+        let previousCommands = preferences.spotlightCommandsEnabled
+        preferences.spotlightApplicationsEnabled = false
+        preferences.spotlightCommandsEnabled = false
+
+        let viewModel = SpotlightViewModel(sessionResetDelay: .milliseconds(200))
+        defer {
+            viewModel.stop()
+            preferences.spotlightApplicationsEnabled = previousApplications
+            preferences.spotlightCommandsEnabled = previousCommands
+        }
+
+        func enterQueryAndAwaitResult() async throws {
+            viewModel.input = "2+2"
+            for _ in 0..<100 where viewModel.items.isEmpty {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(!viewModel.items.isEmpty)
+        }
+
+        try await enterQueryAndAwaitResult()
+
+        viewModel.panelDidHide()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(viewModel.input.isEmpty)
+        #expect(viewModel.items.isEmpty)
+
+        viewModel.panelDidShow()
+        try await enterQueryAndAwaitResult()
+        viewModel.panelDidHide()
+        try await Task.sleep(for: .milliseconds(60))
+        viewModel.panelDidShow()
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(!viewModel.items.isEmpty, "Reopening the panel must cancel the reset timer")
+        viewModel.panelDidHide()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(viewModel.input.isEmpty)
+        #expect(viewModel.items.isEmpty)
+    }
 }
 
 

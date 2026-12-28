@@ -47,6 +47,7 @@ final class SpotlightViewModel {
     @ObservationIgnored private let coordinator: SpotlightSearchCoordinator
     @ObservationIgnored private let preferences = Preferences.shared
     @ObservationIgnored private let backgroundSearchDelay: Duration
+    @ObservationIgnored private let sessionResetDelay: Duration
 
     var input = "" {
         didSet {
@@ -108,17 +109,20 @@ final class SpotlightViewModel {
     @ObservationIgnored private var commandProcess: SpotlightCommandProcess?
     @ObservationIgnored private var commandSanitizer = SpotlightOutputSanitizer()
     @ObservationIgnored private var isStarted = false
+    @ObservationIgnored private var sessionResetTask: Task<Void, Never>?
 
     init(
         applicationIndex: SpotlightApplicationIndex = SpotlightApplicationIndex(),
         commandIndex: SpotlightCommandIndex = SpotlightCommandIndex(),
         coordinator: SpotlightSearchCoordinator = SpotlightSearchCoordinator(),
-        backgroundSearchDelay: Duration = .seconds(1)
+        backgroundSearchDelay: Duration = .seconds(1),
+        sessionResetDelay: Duration = .seconds(600)
     ) {
         self.applicationIndex = applicationIndex
         self.commandIndex = commandIndex
         self.coordinator = coordinator
         self.backgroundSearchDelay = backgroundSearchDelay
+        self.sessionResetDelay = sessionResetDelay
     }
 
     isolated deinit {
@@ -171,6 +175,8 @@ final class SpotlightViewModel {
         feedbackTask?.cancel()
         confirmationTask?.cancel()
         actionTask?.cancel()
+        sessionResetTask?.cancel()
+        sessionResetTask = nil
         searchTask = nil
         rateTask = nil
         weatherTask = nil
@@ -196,6 +202,8 @@ final class SpotlightViewModel {
     }
 
     func panelDidShow() {
+        sessionResetTask?.cancel()
+        sessionResetTask = nil
         start()
         statusMessage = nil
         statusIsError = false
@@ -227,6 +235,32 @@ final class SpotlightViewModel {
         if commandRun?.isRunning == false {
             commandRun = nil
             commandProcess = nil
+        }
+        scheduleSessionReset(after: sessionResetDelay)
+    }
+
+    private func scheduleSessionReset(after delay: Duration) {
+        sessionResetTask?.cancel()
+        sessionResetTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self else { return }
+            self.sessionResetTask = nil
+            self.resetSession()
+        }
+    }
+
+    private func resetSession() {
+        confirmationTask?.cancel()
+        confirmationTask = nil
+        confirmedItem = nil
+        if commandRun?.isRunning == false {
+            commandRun = nil
+            commandProcess = nil
+        }
+        if input.isEmpty {
+            inputDidChange()
+        } else {
+            input = ""
         }
     }
 
