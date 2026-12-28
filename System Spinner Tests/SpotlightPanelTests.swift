@@ -689,7 +689,7 @@ struct SpotlightPanelSharedStateTests {
         preferences.spotlightApplicationsEnabled = false
         preferences.spotlightCommandsEnabled = false
 
-        let viewModel = SpotlightViewModel(sessionResetDelay: .milliseconds(200))
+        let viewModel = SpotlightViewModel(sessionResetDelay: .seconds(2))
         defer {
             viewModel.stop()
             preferences.spotlightApplicationsEnabled = previousApplications
@@ -707,19 +707,19 @@ struct SpotlightPanelSharedStateTests {
         try await enterQueryAndAwaitResult()
 
         viewModel.panelDidHide()
-        try await Task.sleep(for: .milliseconds(300))
+        try await Task.sleep(for: .milliseconds(2500))
         #expect(viewModel.input.isEmpty)
         #expect(viewModel.items.isEmpty)
 
         viewModel.panelDidShow()
         try await enterQueryAndAwaitResult()
         viewModel.panelDidHide()
-        try await Task.sleep(for: .milliseconds(60))
+        try await Task.sleep(for: .milliseconds(300))
         viewModel.panelDidShow()
-        try await Task.sleep(for: .milliseconds(250))
+        try await Task.sleep(for: .milliseconds(2500))
         #expect(!viewModel.items.isEmpty, "Reopening the panel must cancel the reset timer")
         viewModel.panelDidHide()
-        try await Task.sleep(for: .milliseconds(300))
+        try await Task.sleep(for: .milliseconds(2500))
         #expect(viewModel.input.isEmpty)
         #expect(viewModel.items.isEmpty)
     }

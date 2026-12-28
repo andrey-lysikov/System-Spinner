@@ -10,9 +10,10 @@ enum SpotlightTextCorrector {
         let text: String
     }
 
-    nonisolated static func correct(_ input: String) async -> String {
+    nonisolated static func correct(
+        _ input: String, checker: NSSpellChecker = .shared
+    ) async -> String {
         guard !input.isEmpty else { return input }
-        let checker = NSSpellChecker.shared
         let tag = NSSpellChecker.uniqueSpellDocumentTag()
         let range = NSRange(location: 0, length: (input as NSString).length)
         let types = NSTextCheckingResult.CheckingType.spelling.rawValue
