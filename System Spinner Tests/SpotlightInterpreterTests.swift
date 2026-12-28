@@ -25,6 +25,17 @@ private func components(_ date: Date) -> DateComponents {
     Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
 }
 
+private func pipelineOutput(
+    _ input: String, targetCurrency: String = "RUB", rates: SpotlightRates.Table? = nil
+) -> SpotlightCalculationOutput? {
+    var features = SpotlightInterpreter.Features()
+    features.targetCurrency = targetCurrency
+    guard case .calculationPipeline(let plan)? = SpotlightInterpreter.interpret(input, features: features) else {
+        return nil
+    }
+    return SpotlightCalculationPipeline.evaluate(plan, rates: rates)
+}
+
 @Suite("Spotlight classic interpreter")
 struct SpotlightClassicInterpreterTests {
     @Test func calculatorAndPercentages() throws {
@@ -183,6 +194,59 @@ struct SpotlightClassicInterpreterTests {
         }
         #expect(SpotlightInterpreter.interpret("1 kg in km", features: .init()) == nil)
         #expect(SpotlightInterpreter.interpret("1 second in kg", features: .init()) == nil)
+    }
+
+    @Test func calculationPipelineChainsPercentages() throws {
+        let cases: [(String, Double)] = [
+            ("460000 - 15% - 15000", 376_000),
+            ("15% от 200 + 50", 80),
+            ("15% of 200 + 50", 80),
+            ("100 - 15% + 20", 105),
+            ("+10% к 300 - 20", 310),
+        ]
+        for (input, expected) in cases {
+            let output = try #require(pipelineOutput(input), "Expected pipeline output for \(input)")
+            #expect(output.kind == .number, "Input: \(input)")
+            #expect(abs(output.value - expected) < 0.000001, "Input: \(input)")
+        }
+
+        guard case .calculation(_, let value)? = SpotlightInterpreter.interpret("200 * 15%", features: .init()) else {
+            Issue.record("Expected existing single percentage calculation")
+            return
+        }
+        #expect(localizedNumber(value) == 30)
+    }
+
+    @Test func calculationPipelineChainsUnitsAndConversions() throws {
+        let cases: [(String, Double, Dimension)] = [
+            ("10 км + 500 м", 10.5, UnitLength.kilometers),
+            ("500 м + 10 км", 10_500, UnitLength.meters),
+            ("10 км + 500 м - 10%", 9.45, UnitLength.kilometers),
+            ("(10 км + 500 м) / 2", 5.25, UnitLength.kilometers),
+            ("10 км в мили + 1", 7.2137119224, UnitLength.miles),
+            ("10 км + 500 м в см", 1_050_000, UnitLength.centimeters),
+            ("2 кг в граммы - 250 г", 1_750, UnitMass.grams),
+            ("2,5 кг + 500 г", 3, UnitMass.kilograms),
+        ]
+        for (input, expected, unit) in cases {
+            let output = try #require(pipelineOutput(input), "Expected pipeline output for \(input)")
+            #expect(output.kind == .unit(unit.symbol), "Input: \(input)")
+            #expect(abs(output.value - expected) < 0.000001, "Input: \(input)")
+        }
+
+        let durationPlan = try #require(SpotlightCalculationPipeline.parse("90 min in hours * 2", targetCurrency: "RUB"))
+        let duration = try #require(SpotlightCalculationPipeline.evaluate(durationPlan), "\(durationPlan.expression)")
+        #expect(duration.kind == .unit(UnitDuration.hours.symbol))
+        #expect(abs(duration.value - 3) < 0.000001)
+
+        #expect(pipelineOutput("1 км + 1 кг") == nil)
+        #expect(pipelineOutput("1 км * 2 м") == nil)
+        #expect(pipelineOutput("10 км +") == nil)
+        #expect(pipelineOutput("10 км + (500 м") == nil)
+
+        var features = SpotlightInterpreter.Features()
+        features.converters = false
+        #expect(SpotlightInterpreter.interpret("10 км + 500 м", features: features) == nil)
     }
 
     @Test func currencyConversions() {
@@ -1047,5 +1111,42 @@ struct SpotlightRatesTests {
         let eurValueOf100USD = 100.0 * usd / eur
         #expect(abs(eurValueOf100USD - 91.49583655) < 0.0001)
         #expect(SpotlightRates.bankDate(fixedNow()) == "23/12/2026")
+    }
+
+    @Test func calculationPipelineUsesOneRatesTable() throws {
+        let table = try #require(SpotlightRates.parse(data: sampleXML()))
+        let usd = try #require(table.rates["USD"])
+        let eur = try #require(table.rates["EUR"])
+
+        let subtraction = try #require(pipelineOutput("500$ - 15000 рублей", rates: table))
+        #expect(subtraction.kind == .currency("RUB"))
+        #expect(abs(subtraction.value - (500 * usd - 15_000)) < 0.000001)
+        #expect(subtraction.rateDate == "23.12.2026")
+
+        let explicit = try #require(pipelineOutput("100usd in eur + 10", rates: table))
+        #expect(explicit.kind == .currency("EUR"))
+        #expect(abs(explicit.value - (100 * usd / eur + 10)) < 0.000001)
+
+        let product = try #require(pipelineOutput("(100$ + 20€) * 2", rates: table))
+        #expect(product.kind == .currency("RUB"))
+        #expect(abs(product.value - ((100 * usd + 20 * eur) * 2)) < 0.000001)
+
+        let percent = try #require(pipelineOutput("100$ - 15%", rates: table))
+        #expect(percent.kind == .currency("RUB"))
+        #expect(abs(percent.value - (85 * usd)) < 0.000001)
+
+        let trailingTarget = try #require(pipelineOutput("100$ + 20€ в usd", rates: table))
+        #expect(trailingTarget.kind == .currency("USD"))
+        #expect(abs(trailingTarget.value - (100 + 20 * eur / usd)) < 0.000001)
+
+        let scalarBeforeTarget = try #require(pipelineOutput("100$ + 10 in eur", rates: table))
+        #expect(scalarBeforeTarget.kind == .currency("EUR"))
+        #expect(abs(scalarBeforeTarget.value - (110 * usd / eur)) < 0.000001)
+
+        let written = try #require(pipelineOutput("триста долларов + 15000 рублей", rates: table))
+        #expect(written.kind == .currency("RUB"))
+        #expect(abs(written.value - (300 * usd + 15_000)) < 0.000001)
+
+        #expect(pipelineOutput("1 км + 1$", rates: table) == nil)
     }
 }

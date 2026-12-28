@@ -22,11 +22,15 @@ actor SpotlightRates {
     private var request: Task<Table?, Never>?
 
     func convert(amount: Double, from: String, to: String) async -> Conversion? {
+        guard let table = await ratesTable() else { return nil }
+        return Self.convert(amount: amount, from: from, to: to, table: table)
+    }
+
+    nonisolated static func convert(amount: Double, from: String, to: String, table: Table) -> Conversion? {
         guard amount.isFinite else { return nil }
         let fromCode = from.uppercased()
         let toCode = to.uppercased()
-        guard let table = await currentTable(),
-            let fromRate = table.rates[fromCode], fromRate > 0,
+        guard let fromRate = table.rates[fromCode], fromRate > 0,
             let toRate = table.rates[toCode], toRate > 0
         else { return nil }
         let result = amount * fromRate / toRate
@@ -34,7 +38,7 @@ actor SpotlightRates {
         return Conversion(value: result, date: table.date)
     }
 
-    private func currentTable() async -> Table? {
+    func ratesTable() async -> Table? {
         if let table, let loadedAt, Date().timeIntervalSince(loadedAt) < 3600 { return table }
         if let request {
             if let fresh = await request.value {

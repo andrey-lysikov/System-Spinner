@@ -126,6 +126,7 @@ struct SpotlightSearchBatch {
 
 enum SpotlightIntent: Equatable {
     case calculation(expression: String, value: String)
+    case calculationPipeline(SpotlightCalculationPlan)
     case conversion(amount: Double, from: String, to: String)
     case application(String)
     case unitConversion(amount: Double, from: String, to: String, value: Double)

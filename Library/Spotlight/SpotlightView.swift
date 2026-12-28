@@ -503,7 +503,7 @@ private struct SpotlightItemRow: View {
     private var isCalculation: Bool {
         guard case .intent(let card) = item else { return false }
         return switch card.intent {
-        case .calculation, .conversion, .unitConversion: true
+        case .calculation, .calculationPipeline, .conversion, .unitConversion: true
         default: false
         }
     }

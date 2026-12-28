@@ -66,6 +66,17 @@ struct SpotlightInterpreter {
         {
             return .calculation(expression: percent.display, value: value)
         }
+        let pipeline = features.calculator
+            ? SpotlightCalculationPipeline.parse(
+                text, targetCurrency: features.targetCurrency,
+                allowsUnits: features.converters, allowsCurrencies: features.converters
+            )
+            : nil
+        if let pipeline,
+            pipeline.expression.hasQuantity || (text.contains("%") && pipeline.expression.operationCount > 1)
+        {
+            return .calculationPipeline(pipeline)
+        }
         if features.calculator,
            let expression = SpotlightLanguageParser.arithmeticExpression(text),
            let value = evaluate(expression)
@@ -74,6 +85,7 @@ struct SpotlightInterpreter {
         }
         if features.converters, let request = unitConversion(text) { return request }
         if features.converters, let request = conversion(text, target: features.targetCurrency) { return request }
+        if let pipeline { return .calculationPipeline(pipeline) }
         if features.time, let request = timeRequest(text) { return request }
         if let request = personalQueryRequest(text) {
             switch request {
@@ -252,7 +264,17 @@ struct SpotlightInterpreter {
         return .unitConversion(amount: amount, from: fromText, to: target.symbol, value: value)
     }
 
-    private static func compatibleUnits(_ from: Dimension, _ to: Dimension) -> Bool {
+    static func unit(named name: String) -> Dimension? {
+        unitAliases[name.lowercased().trimmingCharacters(in: .punctuationCharacters)]
+    }
+
+    static func isCurrency(_ code: String) -> Bool {
+        let upper = code.uppercased()
+        if codeAliases[upper] != nil { return true }
+        return upper.range(of: #"^[A-Z]{3}$"#, options: .regularExpression) != nil
+    }
+
+    static func compatibleUnits(_ from: Dimension, _ to: Dimension) -> Bool {
         switch (from, to) {
         case (is UnitLength, is UnitLength), (is UnitMass, is UnitMass), (is UnitDuration, is UnitDuration),
             (is UnitTemperature, is UnitTemperature), (is UnitVolume, is UnitVolume),
@@ -738,7 +760,7 @@ struct SpotlightInterpreter {
         return expression
     }
 
-    private static func normalizedMathExpression(_ text: String) -> String {
+    static func normalizedMathExpression(_ text: String, replacingPercentages: Bool = true) -> String {
         let characters = Array(verbalMathExpression(text))
         let functions: Set<String> = [
             "sqrt", "cbrt", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh",
@@ -763,15 +785,15 @@ struct SpotlightInterpreter {
                 decimalNormalized.append(character)
             }
         }
-        return decimalNormalized
+        let normalized = decimalNormalized
             .replacingOccurrences(of: "×", with: "*")
             .replacingOccurrences(of: "÷", with: "/")
             .replacingOccurrences(of: "−", with: "-")
             .replacingOccurrences(of: "π", with: "pi")
             .replacingOccurrences(of: "√", with: "sqrt")
             .replacingOccurrences(of: "корень", with: "sqrt", options: .caseInsensitive)
-            .replacingOccurrences(of: "%", with: "/100")
             .replacingOccurrences(of: "^", with: "**")
+        return replacingPercentages ? normalized.replacingOccurrences(of: "%", with: "/100") : normalized
     }
 
     static func evaluate(_ expression: String) -> String? {
@@ -1057,7 +1079,7 @@ struct SpotlightInterpreter {
         return .conversion(amount: amount, from: from, to: to)
     }
 
-    private static func currencyCode(_ code: String) -> String {
+    static func currencyCode(_ code: String) -> String {
         let upper = code.uppercased()
         return codeAliases[upper] ?? upper
     }

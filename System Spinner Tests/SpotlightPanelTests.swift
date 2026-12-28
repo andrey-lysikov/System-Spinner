@@ -628,6 +628,57 @@ struct SpotlightPanelSharedStateTests {
             #expect(unlimited.count == 7)
         }
     }
+
+    @Test("Currency pipeline updates the card and copies its result")
+    @MainActor
+    func currencyPipelineCard() async throws {
+        let preferences = Preferences.shared
+        let previousApplications = preferences.spotlightApplicationsEnabled
+        let previousCommands = preferences.spotlightCommandsEnabled
+        preferences.spotlightApplicationsEnabled = false
+        preferences.spotlightCommandsEnabled = false
+
+        let viewModel = SpotlightViewModel()
+        viewModel.rateTableHandler = {
+            SpotlightRates.Table(date: "23.12.2026", rates: ["RUB": 1, "USD": 90])
+        }
+        defer {
+            viewModel.stop()
+            preferences.spotlightApplicationsEnabled = previousApplications
+            preferences.spotlightCommandsEnabled = previousCommands
+        }
+
+        viewModel.input = "500$ - 15000 рублей"
+        guard case .intent(let loadingCard)? = viewModel.items.first else {
+            Issue.record("Expected a currency pipeline card")
+            return
+        }
+        #expect(loadingCard.isLoading)
+        #expect(loadingCard.amount == "500$ - 15000 рублей")
+
+        var card: SpotlightIntentCard?
+        for _ in 0..<100 {
+            if case .intent(let current)? = viewModel.items.first, !current.isLoading {
+                card = current
+                break
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let resultCard = try #require(card)
+        #expect(resultCard.result.hasSuffix(" RUB"))
+        #expect(resultCard.detail.contains("23.12.2026"))
+
+        let formatter = NumberFormatter()
+        formatter.locale = .current
+        formatter.numberStyle = .decimal
+        let resultText = resultCard.result.replacingOccurrences(of: " RUB", with: "")
+        let result = try #require(formatter.number(from: resultText)?.doubleValue)
+        #expect(abs(result - 30_000) < 0.000001)
+
+        viewModel.performSelected()
+        #expect(viewModel.copiedCardID == resultCard.id)
+        #expect(NSPasteboard.general.string(forType: .string) == resultCard.copyValue)
+    }
 }
 
 

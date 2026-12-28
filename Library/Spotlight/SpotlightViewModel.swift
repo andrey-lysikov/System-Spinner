@@ -78,6 +78,7 @@ final class SpotlightViewModel {
     @ObservationIgnored var textCorrectionHandler: (String) async -> String = {
         await SpotlightTextCorrector.correct($0)
     }
+    @ObservationIgnored var rateTableHandler: (() async -> SpotlightRates.Table?)?
     @ObservationIgnored var mailOpenHandler: (String) async throws -> Bool = { id in
         try await SpotlightMailSource.openMessage(id: id)
     }
@@ -646,6 +647,31 @@ final class SpotlightViewModel {
                 id: "intent-calculation", intent: intent, title: localizedString("Calculator"),
                 amount: expression, result: value, detail: "",
                 systemImage: "equal.circle", copyValue: value)
+        case .calculationPipeline(let plan):
+            let output = SpotlightCalculationPipeline.evaluate(plan)
+            guard plan.requiresRates || output != nil else { return nil }
+            let title: String
+            if plan.requiresRates {
+                title = localizedString("Currency conversion")
+            } else if case .unit? = output?.kind {
+                title = localizedString("Unit conversion")
+            } else {
+                title = localizedString("Calculator")
+            }
+            let result = output.map(Self.spotlightCalculationOutput) ?? localizedString("Converting…")
+            let detail: String
+            if let date = output?.rateDate {
+                detail = String(format: localizedString("Rate as of %@"), date)
+            } else if plan.requiresRates {
+                detail = String(format: localizedString("Getting exchange rates to %@…"), plan.currencyTarget)
+            } else {
+                detail = ""
+            }
+            return SpotlightIntentCard(
+                id: "intent-calculation-pipeline", intent: intent, title: title,
+                amount: plan.source, result: result, detail: detail,
+                systemImage: plan.requiresRates ? "arrow.left.arrow.right.circle" : "equal.circle",
+                isLoading: plan.requiresRates, copyValue: output.map(Self.spotlightCalculationOutput))
         case .conversion(let amount, let from, let to):
             let source = Self.spotlightNumber(amount) + " " + from
             return SpotlightIntentCard(
@@ -775,6 +801,9 @@ final class SpotlightViewModel {
     @discardableResult
     private func startAsyncIntent(_ intent: SpotlightIntent, cardID: String) -> Bool {
         switch intent {
+        case .calculationPipeline(let plan) where plan.requiresRates:
+            startRateCalculation(cardID: cardID, plan: plan)
+            return true
         case .conversion(let amount, let from, let to):
             startRateConversion(cardID: cardID, amount: amount, from: from, to: to)
             return true
@@ -919,6 +948,34 @@ final class SpotlightViewModel {
         }
     }
 
+    private func startRateCalculation(cardID: String, plan: SpotlightCalculationPlan) {
+        let token = generation
+        rateTask = Task { [weak self] in
+            let rates: SpotlightRates.Table?
+            if let handler = self?.rateTableHandler {
+                rates = await handler()
+            } else {
+                rates = await SpotlightRates.shared.ratesTable()
+            }
+            guard let self, !Task.isCancelled, self.generation == token else { return }
+            guard let index = self.items.firstIndex(where: { $0.id == cardID }),
+                case .intent(var card) = self.items[index]
+            else { return }
+            card.isLoading = false
+            if let output = SpotlightCalculationPipeline.evaluate(plan, rates: rates) {
+                let value = Self.spotlightCalculationOutput(output)
+                card.result = value
+                card.copyValue = value
+                card.detail = output.rateDate.map { String(format: localizedString("Rate as of %@"), $0) } ?? ""
+            } else {
+                card.result = localizedString("Rates unavailable")
+                card.detail = localizedString("Check the connection and try again.")
+                card.copyValue = nil
+            }
+            self.items[index] = .intent(card)
+        }
+    }
+
     private func startRateConversion(cardID: String, amount: Double, from: String, to: String) {
         let token = generation
         rateTask = Task { [weak self] in
@@ -939,6 +996,21 @@ final class SpotlightViewModel {
                 card.copyValue = nil
             }
             self.items[index] = .intent(card)
+        }
+    }
+
+    private static func spotlightCalculationOutput(_ output: SpotlightCalculationOutput) -> String {
+        switch output.kind {
+        case .number:
+            let formatter = NumberFormatter()
+            formatter.numberStyle = .decimal
+            formatter.locale = .current
+            formatter.maximumFractionDigits = 10
+            return formatter.string(from: NSNumber(value: output.value)) ?? String(output.value)
+        case .unit(let unit):
+            return spotlightUnitNumber(output.value) + " " + unit
+        case .currency(let code):
+            return spotlightNumber(output.value) + " " + code
         }
     }
 
@@ -1121,7 +1193,7 @@ final class SpotlightViewModel {
             copyText(value, cardID: card.id)
         case .conversion:
             if let copyValue = card.copyValue { copyText(copyValue, cardID: card.id) }
-        case .unitConversion:
+        case .unitConversion, .calculationPipeline:
             if let copyValue = card.copyValue { copyText(copyValue, cardID: card.id) }
         case .worldClock, .dateAnswer:
             if let copyValue = card.copyValue { copyText(copyValue, cardID: card.id) }
