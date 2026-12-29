@@ -414,18 +414,39 @@ struct OSDIndicatorView: View {
 
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(foregroundTint.opacity(0.28))
+                    .fill(.ultraThinMaterial)
+                    .overlay {
+                        Capsule()
+                            .stroke(foregroundTint.opacity(0.16), lineWidth: 0.5)
+                    }
                     .frame(height: 2)
 
                 Capsule()
-                    .fill(foregroundTint)
+                    .fill(.thinMaterial)
+                    .overlay {
+                        Capsule()
+                            .fill(foregroundTint.opacity(0.35))
+                    }
                     .frame(width: offset + knobSize.width / 2, height: 2)
 
-                Capsule()
-                    .fill(foregroundTint)
-                    .frame(width: knobSize.width, height: knobSize.height)
-                    .shadow(color: .black.opacity(0.2), radius: 4, y: 1)
-                    .offset(x: offset)
+                GlassEffectContainer(cornerRadius: knobSize.height / 2) {
+                    Circle()
+                        .fill(
+                            LinearGradient(
+                                colors: [.white.opacity(0.4), .white.opacity(0.05)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        .overlay {
+                            Circle()
+                                .stroke(foregroundTint.opacity(0.2), lineWidth: 0.5)
+                        }
+                }
+                .frame(width: knobSize.width, height: knobSize.height)
+                .shadow(color: .black.opacity(0.2), radius: 4, y: 1)
+                .offset(x: offset)
+                .allowsHitTesting(false)
             }
             .contentShape(Rectangle())
             .highPriorityGesture(
@@ -461,10 +482,11 @@ struct OSDIndicatorView: View {
 struct GlassEffectContainer<Content: View>: NSViewRepresentable {
     let content: Content
 
-    private let cornerRadius: CGFloat = 32
+    private let cornerRadius: CGFloat
     private let style: NSGlassEffectView.Style = .clear
 
-    init(@ViewBuilder content: () -> Content) {
+    init(cornerRadius: CGFloat = 32, @ViewBuilder content: () -> Content) {
+        self.cornerRadius = cornerRadius
         self.content = content()
     }
 
