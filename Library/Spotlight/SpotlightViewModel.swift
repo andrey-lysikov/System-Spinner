@@ -42,6 +42,11 @@ enum SpotlightPanelItem: Identifiable {
 @MainActor
 @Observable
 final class SpotlightViewModel {
+    private struct ActionToken {
+        let session: UInt64
+        let input: UInt64
+    }
+
     let applicationIndex: SpotlightApplicationIndex
     let commandIndex: SpotlightCommandIndex
     @ObservationIgnored private let coordinator: SpotlightSearchCoordinator
@@ -101,6 +106,8 @@ final class SpotlightViewModel {
     @ObservationIgnored private var confirmationTask: Task<Void, Never>?
     @ObservationIgnored private var actionTask: Task<Void, Never>?
     @ObservationIgnored private var generation: UInt64 = 0
+    @ObservationIgnored private var sessionGeneration: UInt64 = 0
+    @ObservationIgnored private var inputGeneration: UInt64 = 0
     @ObservationIgnored private var completionReplacement: String?
     @ObservationIgnored private var actionInFlight = false
     @ObservationIgnored private var acceptsBackgroundResults = false
@@ -191,6 +198,8 @@ final class SpotlightViewModel {
         instantActionLocked = false
         clearsSessionOnHide = false
         generation &+= 1
+        sessionGeneration &+= 1
+        inputGeneration &+= 1
         commandProcess?.terminate()
         commandProcess = nil
         commandRun = nil
@@ -204,6 +213,7 @@ final class SpotlightViewModel {
     }
 
     func panelDidShow() {
+        sessionGeneration &+= 1
         clearsSessionOnHide = false
         sessionResetTask?.cancel()
         sessionResetTask = nil
@@ -333,6 +343,7 @@ final class SpotlightViewModel {
         feedbackTask?.cancel()
         feedbackTask = nil
         generation &+= 1
+        inputGeneration &+= 1
         acceptsBackgroundResults = true
         hasExplicitSelection = false
         completion = ""
@@ -1108,6 +1119,25 @@ final class SpotlightViewModel {
 
     // Actions
 
+    private func actionToken() -> ActionToken {
+        ActionToken(session: sessionGeneration, input: inputGeneration)
+    }
+
+    private func isCurrent(_ token: ActionToken) -> Bool {
+        token.session == sessionGeneration && token.input == inputGeneration
+    }
+
+    private func isCurrentSession(_ token: ActionToken) -> Bool {
+        token.session == sessionGeneration
+    }
+
+    private func finishAction(_ token: ActionToken, restoreFocus: Bool) {
+        guard isCurrent(token) else { return }
+        input = ""
+        clearsSessionOnHide = true
+        onRequestHide?(restoreFocus)
+    }
+
     func performSelected(revealInFinder: Bool = false) {
         if commandRun?.isRunning == false, input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             dismissCommandRun()
@@ -1145,6 +1175,7 @@ final class SpotlightViewModel {
     }
 
     private func launchApplication(_ app: SpotlightApplication) {
+        let token = actionToken()
         actionInFlight = true
         clearsSessionOnHide = true
         onRequestHide?(false)
@@ -1152,6 +1183,7 @@ final class SpotlightViewModel {
             guard let self else { return }
             self.actionInFlight = false
             if success {
+                guard self.isCurrent(token) else { return }
                 self.input = ""
             } else {
                 self.applicationLaunchFailureHandler(app)
@@ -1172,8 +1204,9 @@ final class SpotlightViewModel {
             return
         }
         if result.kind == .message, Int(result.id) != nil {
-            actionInFlight = true
             input = ""
+            let token = actionToken()
+            actionInFlight = true
             clearsSessionOnHide = true
             onRequestHide?(false)
             let openMessage = mailOpenHandler
@@ -1183,6 +1216,7 @@ final class SpotlightViewModel {
                     guard let self, !Task.isCancelled else { return }
                     self.actionInFlight = false
                     if !shown {
+                        guard self.isCurrentSession(token) else { return }
                         self.onRequestShow?()
                         self.statusIsError = true
                         self.statusMessage = localizedString("The item could not be opened.")
@@ -1190,6 +1224,7 @@ final class SpotlightViewModel {
                 } catch {
                     guard let self, !Task.isCancelled else { return }
                     self.actionInFlight = false
+                    guard self.isCurrentSession(token) else { return }
                     self.onRequestShow?()
                     self.statusIsError = true
                     self.statusMessage = error.localizedDescription
@@ -1198,20 +1233,20 @@ final class SpotlightViewModel {
             return
         }
         if result.kind == .event, let uid = SpotlightCalendarSource.eventUID(from: result.id) {
+            let token = actionToken()
             Task { [weak self] in
                 do {
                     let shown = try await SpotlightCalendarSource.showEvent(uid: uid)
                     guard let self, !Task.isCancelled else { return }
                     if shown {
-                        self.input = ""
-                        self.clearsSessionOnHide = true
-                        self.onRequestHide?(false)
+                        self.finishAction(token, restoreFocus: false)
                     } else {
+                        guard self.isCurrent(token) else { return }
                         self.statusIsError = true
                         self.statusMessage = localizedString("The item could not be opened.")
                     }
                 } catch {
-                    guard let self, !Task.isCancelled else { return }
+                    guard let self, !Task.isCancelled, self.isCurrent(token) else { return }
                     self.statusIsError = true
                     self.statusMessage = error.localizedDescription
                 }
@@ -1335,6 +1370,7 @@ final class SpotlightViewModel {
     private func runCreation(
         operation: @escaping @MainActor () async throws -> String
     ) {
+        let token = actionToken()
         actionInFlight = true
         statusMessage = nil
         actionTask = Task { @MainActor [weak self] in
@@ -1346,12 +1382,10 @@ final class SpotlightViewModel {
             do {
                 let confirmation = try await operation()
                 guard !Task.isCancelled else { return }
-                self.input = ""
                 NotificationService.shared.send(title: localizedString("Added"), body: confirmation)
-                self.clearsSessionOnHide = true
-                self.onRequestHide?(true)
+                self.finishAction(token, restoreFocus: true)
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self.isCurrent(token) else { return }
                 self.statusIsError = true
                 self.statusMessage = error.localizedDescription
             }
@@ -1445,6 +1479,8 @@ final class SpotlightViewModel {
     // Commands
 
     func cancelCurrentAction() {
+        sessionGeneration &+= 1
+        inputGeneration &+= 1
         searchTask?.cancel()
         rateTask?.cancel()
         weatherTask?.cancel()
@@ -1489,6 +1525,7 @@ final class SpotlightViewModel {
     }
 
     private func runInTerminal(_ command: String) {
+        let token = actionToken()
         actionInFlight = true
         actionTask = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -1498,11 +1535,9 @@ final class SpotlightViewModel {
             }
             do {
                 try await SpotlightTerminalLauncher.launch(command)
-                self.input = ""
-                self.clearsSessionOnHide = true
-                self.onRequestHide?(false)
+                self.finishAction(token, restoreFocus: false)
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self.isCurrent(token) else { return }
                 self.statusIsError = true
                 self.statusMessage = error.localizedDescription
             }

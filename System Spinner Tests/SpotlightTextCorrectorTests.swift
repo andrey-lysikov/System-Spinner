@@ -5,7 +5,7 @@ import AppKit
 import Testing
 @testable import System_Spinner
 
-@Suite("Spotlight text corrector")
+@Suite("Spotlight text corrector", .serialized)
 struct SpotlightTextCorrectorTests {
     @Test("Correction results replace misspelled words")
     func correctionReplacements() async {

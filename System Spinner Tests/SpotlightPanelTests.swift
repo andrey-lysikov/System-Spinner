@@ -240,6 +240,58 @@ struct SpotlightPanelSharedStateTests {
             }
             #expect(openedID == "123")
         }
+
+        @Test("Mail failure from a previous session does not reopen or overwrite new input")
+        @MainActor
+        func staleMailFailureDoesNotOverwriteNewSession() async throws {
+            let preferences = Preferences.shared
+            let previousApplications = preferences.spotlightApplicationsEnabled
+            let previousCommands = preferences.spotlightCommandsEnabled
+            preferences.spotlightApplicationsEnabled = false
+            preferences.spotlightCommandsEnabled = false
+            let coordinator = SpotlightSearchCoordinator(
+                sources: [OpenMailResultSource()], enabledSources: [.mail]
+            )
+            let viewModel = SpotlightViewModel(coordinator: coordinator)
+            defer {
+                viewModel.cancelCurrentAction()
+                viewModel.stop()
+                preferences.spotlightApplicationsEnabled = previousApplications
+                preferences.spotlightCommandsEnabled = previousCommands
+            }
+
+            viewModel.input = "редькин"
+            for _ in 0..<100 {
+                if case .result? = viewModel.selectedItem { break }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            guard case .result? = viewModel.selectedItem else {
+                Issue.record("Expected a selected mail result")
+                return
+            }
+
+            viewModel.mailOpenHandler = { _ in
+                try await Task.sleep(for: .milliseconds(100))
+                return false
+            }
+            var showCount = 0
+            viewModel.onRequestHide = { [weak viewModel] _ in viewModel?.panelDidHide() }
+            viewModel.onRequestShow = { showCount += 1 }
+            viewModel.performSelected()
+
+            #expect(viewModel.input.isEmpty)
+            #expect(viewModel.items.isEmpty)
+
+            viewModel.panelDidShow()
+            viewModel.input = "2+2"
+            #expect(!viewModel.items.isEmpty)
+
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(showCount == 0)
+            #expect(viewModel.statusMessage == nil)
+            #expect(viewModel.input == "2+2")
+            #expect(!viewModel.items.isEmpty)
+        }
     }
 
     @Suite("Spotlight application launch")
@@ -290,6 +342,53 @@ struct SpotlightPanelSharedStateTests {
             #expect(failedApplication == application)
             #expect(showCount == 0)
             #expect(viewModel.statusMessage == nil)
+        }
+
+        @Test("Launch completion from a previous session preserves new input")
+        @MainActor
+        func staleLaunchCompletionPreservesNewSession() throws {
+            let preferences = Preferences.shared
+            let previousApplications = preferences.spotlightApplicationsEnabled
+            let previousCommands = preferences.spotlightCommandsEnabled
+            preferences.spotlightApplicationsEnabled = true
+            preferences.spotlightCommandsEnabled = false
+
+            let application = SpotlightApplication(
+                url: URL(fileURLWithPath: "/Applications/Previous.app"), name: "Previous"
+            )
+            let index = SpotlightApplicationIndex(applications: [application])
+            let viewModel = SpotlightViewModel(applicationIndex: index)
+            defer {
+                viewModel.stop()
+                preferences.spotlightApplicationsEnabled = previousApplications
+                preferences.spotlightCommandsEnabled = previousCommands
+            }
+
+            viewModel.input = application.name
+            guard case .application? = viewModel.selectedItem else {
+                Issue.record("Expected a selected application")
+                return
+            }
+
+            var launchCompletion: (@MainActor @Sendable (Bool) -> Void)?
+            viewModel.applicationLaunchHandler = { _, completion in
+                launchCompletion = completion
+            }
+            viewModel.onRequestHide = { [weak viewModel] _ in viewModel?.panelDidHide() }
+            viewModel.performSelected()
+
+            #expect(viewModel.input.isEmpty)
+            #expect(viewModel.items.isEmpty)
+
+            viewModel.panelDidShow()
+            viewModel.input = "2+2"
+            #expect(!viewModel.items.isEmpty)
+
+            let completion = try #require(launchCompletion)
+            completion(true)
+
+            #expect(viewModel.input == "2+2")
+            #expect(!viewModel.items.isEmpty)
         }
     }
 
