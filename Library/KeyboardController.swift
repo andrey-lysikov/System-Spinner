@@ -228,6 +228,10 @@ final class KeyboardController {
         alwaysUsesCustomOSD || hasExternalDisplay
     }
 
+    nonisolated static func isKeyboardBacklightAvailable(hasKeyboard: Bool, hasBuiltInAppleDisplay: Bool) -> Bool {
+        hasKeyboard && hasBuiltInAppleDisplay
+    }
+
     nonisolated static func isMediaHotKey(signature: UInt32) -> Bool {
         signature == mediaHotKeySignature
     }
@@ -480,7 +484,10 @@ final class KeyboardController {
     }
 
     public var isAvailable: Bool {
-        keyboardID != nil
+        Self.isKeyboardBacklightAvailable(
+            hasKeyboard: keyboardID != nil,
+            hasBuiltInAppleDisplay: DisplayManager.shared.hasBuiltInAppleDisplay
+        )
     }
 
     public var brightness: Float {
@@ -534,7 +541,7 @@ final class KeyboardController {
 
     @discardableResult
     public func setBrightness(_ value: Float) -> Bool {
-        guard let keyboardID, applyBrightness(value) else { return false }
+        guard isAvailable, let keyboardID, applyBrightness(value) else { return false }
         preferences.setKeyboardBacklight(value, forKeyboard: keyboardID)
         return true
     }
@@ -550,6 +557,7 @@ final class KeyboardController {
     }
 
     public func syncBrightness() {
+        guard isAvailable else { return }
         let current = keyboardID
         defer { lastKeyboardID = current }
 

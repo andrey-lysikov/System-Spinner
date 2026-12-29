@@ -35,6 +35,14 @@ struct KeyboardMediaKeyTests {
         #expect(!KeyboardController.shouldRemapBrightness(alwaysUsesCustomOSD: false, hasExternalDisplay: false))
     }
 
+    @Test("Keyboard backlight requires a keyboard and a built-in Apple display")
+    func keyboardBacklightAvailability() {
+        #expect(KeyboardController.isKeyboardBacklightAvailable(hasKeyboard: true, hasBuiltInAppleDisplay: true))
+        #expect(!KeyboardController.isKeyboardBacklightAvailable(hasKeyboard: false, hasBuiltInAppleDisplay: true))
+        #expect(!KeyboardController.isKeyboardBacklightAvailable(hasKeyboard: true, hasBuiltInAppleDisplay: false))
+        #expect(!KeyboardController.isKeyboardBacklightAvailable(hasKeyboard: false, hasBuiltInAppleDisplay: false))
+    }
+
     @Test("Media key handling rejects the Spotlight hotkey signature")
     func rejectsSpotlightSignature() {
         #expect(KeyboardController.isMediaHotKey(signature: 0x5353_4E52))

@@ -407,6 +407,10 @@ final class DisplayManager {
         displays.contains { $0.getCurrentBrightness() != nil }
     }
 
+    var hasBuiltInAppleDisplay: Bool {
+        displays.contains { $0 is AppleDisplay && $0.isBuiltIn() }
+    }
+
     var hasExternalDisplay: Bool {
         displays.contains { !$0.isBuiltIn() }
     }
