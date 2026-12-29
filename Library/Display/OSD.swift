@@ -142,6 +142,10 @@ final class OSDWindow: NSPanel {
     )
 
     private var generation = 0
+    private var isPresented = false
+    private var activeSpaceObserver: Any?
+    private var applicationActivationObserver: Any?
+    private var screenParametersObserver: Any?
 
     @objc(_hasActiveAppearance) dynamic func _hasActiveAppearance() -> Bool { true }
 
@@ -175,9 +179,44 @@ final class OSDWindow: NSPanel {
         hostingView.frame = NSRect(origin: .zero, size: Self.windowSize)
         hostingView.autoresizingMask = [.width, .height]
         contentView = hostingView
+
+        activeSpaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.screenContextDidChange()
+            }
+        }
+        applicationActivationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.screenContextDidChange()
+            }
+        }
+        screenParametersObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.screenContextDidChange()
+            }
+        }
+    }
+
+    isolated deinit {
+        if let activeSpaceObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(activeSpaceObserver)
+        }
+        if let applicationActivationObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(applicationActivationObserver)
+        }
+        if let screenParametersObserver {
+            NotificationCenter.default.removeObserver(screenParametersObserver)
+        }
     }
     
     func showWithAnimation() {
+        isPresented = true
         generation += 1
         let target = targetFrame()
 
@@ -210,6 +249,7 @@ final class OSDWindow: NSPanel {
     }
 
     func hideWithAnimation() {
+        isPresented = false
         let token = generation
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             orderOut(nil)
@@ -225,6 +265,15 @@ final class OSDWindow: NSPanel {
                 guard let self, generation == token, alphaValue == 0.0 else { return }
                 orderOut(nil)
             }
+        }
+    }
+
+    private func screenContextDidChange() {
+        guard isPresented else { return }
+        Task { @MainActor [weak self] in
+            guard let self, isPresented else { return }
+            showWithAnimation()
+            orderFrontRegardless()
         }
     }
 
