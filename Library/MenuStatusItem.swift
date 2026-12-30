@@ -791,8 +791,20 @@ final class StatusItemController: NSObject {
         guard let button = statusItem.button else { return }
         popover.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         button.window?.layoutIfNeeded()
-        NSApp.activate(ignoringOtherApps: true)
+
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        guard let window = popover.contentViewController?.view.window else { return }
+        var behavior = window.collectionBehavior
+        behavior.remove(.moveToActiveSpace) // несовместим с canJoinAllSpaces
+        behavior.formUnion([.canJoinAllSpaces, .fullScreenAuxiliary])
+        window.collectionBehavior = behavior
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        DispatchQueue.main.async { [weak self, weak window] in
+            guard self?.popover.isShown == true else { return }
+            window?.makeKey()
+        }
+
         startClickMonitoring()
     }
 
@@ -808,11 +820,15 @@ final class StatusItemController: NSObject {
         guard clickMonitors.isEmpty else { return }
         let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown]
 
-        let local = NSEvent.addLocalMonitorForEvents(matching: clicks, handler: { [weak self] event in
+        let local = NSEvent.addLocalMonitorForEvents(matching: clicks) { [weak self] event in
             self?.dismiss(for: event)
             return event
-        })
-        clickMonitors = [local].compactMap { $0 }
+        }
+
+        let global = NSEvent.addGlobalMonitorForEvents(matching: clicks) { [weak self] _ in
+            MainActor.assumeIsolated { self?.closePopover() }
+        }
+        clickMonitors = [local, global].compactMap { $0 }
     }
 
     private func stopClickMonitoring() {
