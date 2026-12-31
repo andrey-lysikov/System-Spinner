@@ -489,12 +489,12 @@ struct SpotlightNaturalParserTests {
 
         #expect(SpotlightInterpreter.parseReminder("напомни вчера позвонить", now: now) == nil)
         #expect(SpotlightInterpreter.parseReminder("создай напоминание", now: now) == nil)
+        let expectedTomorrow = calendar.date(byAdding: .day, value: 1, to: Date())!
         guard case .reminder(_, let viaInterpret)? = SpotlightInterpreter.interpret("напомни проверить почту завтра в 11:00", features: .init()), let viaDate = viaInterpret else {
             Issue.record("Expected reminder via interpret")
             return
         }
-        #expect(components(viaDate).day == Calendar.current.component(.day, from: Date()) + 1 && components(viaDate).hour == 11)
-        _ = calendar
+        #expect(calendar.isDate(viaDate, inSameDayAs: expectedTomorrow) && components(viaDate).hour == 11)
     }
 
     @Test func noteTriggersSeparatorsAndWordOrder() {

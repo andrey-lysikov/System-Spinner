@@ -1,5 +1,13 @@
 # Changelog
 
+## 7.1
+
+- Added compound expression calculations to Spotlight
+- Improved Spotlight session cleanup, asynchronous actions, and focus handling
+- OSD now stays on the active screen and has a glass-style slider
+- Keyboard backlight controls now require a built-in Apple display
+- Fixed reminder date testing across month boundaries
+
 ## 7.0
 
 - Spotlight panel for apps, commands, and local tools with macOS spelling correction
